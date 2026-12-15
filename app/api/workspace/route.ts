@@ -12,7 +12,7 @@ export async function GET(req:NextRequest){
  const id=sessionId(req);
  try {let record=await repository.load(id);if(!record){await repository.create(id);record=await repository.load(id);}if(!record)throw new Error('Workspace could not be opened.');
  const person=people.find(p=>p.id===req.nextUrl.searchParams.get('user'))??people[0];
- return response({...visibleState(record.state,person),people:people.map(({groups,...p})=>p),teams,revision:record.revision,integrations:integrationCatalog},id);
+ return response({...visibleState(record.state,person),people:people.map(({id,name,role,team,initials})=>({id,name,role,team,initials})),teams,revision:record.revision,integrations:integrationCatalog},id);
  }catch{return response({error:'Workspace storage is unavailable. Please retry.'},id,503);}
 }
 export async function POST(req:NextRequest){

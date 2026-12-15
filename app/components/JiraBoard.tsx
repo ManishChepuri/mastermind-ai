@@ -24,7 +24,7 @@ export default function JiraBoard({ requests, teams, people, projects, onOpen }:
   const [query, setQuery] = useState('');
   const stories = useMemo(() => requests.filter(request => Boolean(request.jiraKey)), [requests]);
   const receivingTeams = teams.filter(team => stories.some(request => request.toTeam === team.id));
-  const visible = useMemo(() => {
+  const visible = (() => {
     const search = query.trim().toLowerCase();
     return stories.filter(request => {
       const team = teams.find(item => item.id === request.toTeam);
@@ -32,7 +32,7 @@ export default function JiraBoard({ requests, teams, people, projects, onOpen }:
       return (teamFilter === 'all' || request.toTeam === teamFilter) &&
         (!search || [request.jiraKey, request.title, request.id, team?.name, project?.name].join(' ').toLowerCase().includes(search));
     }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [stories, query, teamFilter, teams, projects]);
+  })();
 
   return <section className="jira-board-view" aria-labelledby="jira-board-title">
     <div className="page-heading">

@@ -43,11 +43,15 @@ Open [the local app](http://127.0.0.1:5173/). The initial build creates the loca
 | Layer | Current implementation |
 | --- | --- |
 | UI | React 19, TypeScript, Tailwind CSS, Next-compatible app routes |
+| Client data access | `DemoWorkspaceClient` in `lib/demo-workspace-client.ts` wraps the demo workspace API for the React UI |
 | Runtime | Vinext with Vite; deployable Cloudflare Worker through Sites |
 | API | `GET` and `POST /api/workspace` for persona views and workflow actions |
 | Workflow | `lib/engine.ts` with retrieval, routing, permissions, approvals, and event recording |
 | Storage | `WorkspaceRepository` backed by Cloudflare D1; JSON workspace plus optimistic revision checks |
 | Integrations | Async question-provider seam in `lib/providers.ts`; service contracts in `lib/adapters.ts`; explicit Azure/Jira placeholders |
+
+The client boundary retains snapshot polling, demo persona selection, cookie-scoped persistence, action errors and the existing workflow.
+It is exclusively a demo adapter: a future live client must use verified identity and must not treat these persona IDs as credentials or silently fall back to demo data.
 
 The demo uses selectable fictional personas, not employee authentication. Separate browsers receive separate workspaces; switch personas within the same browser to demonstrate cross-team collaboration. Reset creates a new demo session and retains the previous database record. Production identity, retention policies, source ACL synchronization, and enterprise tenancy remain future work.
 
@@ -61,6 +65,7 @@ node tests/api.smoke.mjs
 npm run build
 ```
 
+Client tests cover request shapes and error propagation; the API smoke test exercises the client against the local demo service.
 Engine tests cover cited answers, gap routing, duplicate requests, idempotency, approval and audience checks, redaction, team selection, unknown ownership, personal workspaces, and infrastructure validation. Use the [demo walkthrough](docs/DEMO.md) for browser acceptance checks and the [Azure handoff](docs/AZURE_HANDOFF.md) for the integration work still required.
 
 Keep credentials server-side. `.env.example` lists planned configuration names; do not commit populated environment files or enter credentials into the demonstration UI. Deployment through Sites uses the declared D1 binding and production migration workflow; a local migration does not initialize a hosted database.
