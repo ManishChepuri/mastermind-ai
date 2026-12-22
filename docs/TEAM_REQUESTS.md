@@ -20,6 +20,21 @@ Give the unrelated test account no access to either team.
 Use only fictional content.
 The fixture in `backend/tests/test_live_team_requests.py` provides a runnable provisioning example and deletes its own data.
 
+## Walk through the live UI
+
+Sign in as Alex in the opt-in live workspace and select **Fraud Scoring Service**.
+Ask about restricted VM access without seeding a matching document.
+In **Question history**, select **Send to a team**, review the receiving team and context, and edit the text to share before sending.
+The request appears in the project's **Project requests** and in **Team inbox → Waiting for answers**.
+
+Sign in as Jordan in a separate browser profile and open **Team inbox → Incoming**.
+Open the request, mark it in review, and send a reply.
+Alex can jump to the latest reply from the original history entry, or find it in **Answered**, without waiting for approval.
+Open the request again as Jordan to approve that version explicitly.
+Save a revision to confirm that the new version starts unapproved, then approve and withdraw it.
+The UI refreshes on window focus, periodically, or on demand with **Refresh requests**.
+Approval is recorded but does not publish guidance to search.
+
 ## Access and delivery
 
 - A shared-project reader with an active sending team membership can explicitly send an editable question from their own completed gap receipt to a configured destination.

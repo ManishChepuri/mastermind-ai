@@ -2,7 +2,8 @@
 
 The existing demo is still the default.
 Live mode uses the same React project picker with real Supabase sessions and the FastAPI project API.
-It does not implement project creation, sharing commands, team handoffs, or Jira.
+It does not implement project creation, sharing commands, or Jira.
+For the authenticated inbox and versioned replies, see `docs/TEAM_REQUESTS.md`.
 Demo personas and cookies cannot grant live access.
 Supabase Auth validates each access token through its `/auth/v1/user` endpoint; the API then forwards the same token to PostgREST so its RLS policies enforce current membership.
 The API never accepts a user ID or role as an authorization input and does not use the service-role key.
@@ -90,6 +91,7 @@ A project creator can use **Add a text source** to upload a small UTF-8 `.txt` f
 Click the returned source title to reload the document under current permissions and verify the highlighted passage.
 Reload, select the project again, and read your previous entries in **Question history**.
 A recoverable submission failure keeps the draft and its key in the current project view; retry without editing the question to reuse that key.
+A shared project's eligible senders can explicitly hand off a gap from question history when a verified receiving team is configured.
 Questions, drafts and source data are not written to browser storage.
 Removing `NEXT_PUBLIC_MASTERMIND_MODE` restores the original demo; live mode returns 404 from the demo API and never falls back to demo data.
 The local proof does not establish enterprise OAuth or live provider compatibility.

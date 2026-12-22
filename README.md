@@ -21,8 +21,8 @@ The alternative lives on `codex/impeccable-redesign`; the original version remai
 
 Demo retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records.
 The demo does not call Azure or create Jira tickets.
-The opt-in live workspace uses real Supabase identity and project permissions, a FastAPI text-ingestion endpoint, and cited local retrieval.
-See [the live workspace setup](docs/IDENTITY_FOUNDATION.md) for configuration and test boundaries.
+The opt-in live workspace uses Supabase identity and project permissions, plus FastAPI for text ingestion, local retrieval, and team requests.
+See [the live workspace setup](docs/IDENTITY_FOUNDATION.md) and [team request workflow](docs/TEAM_REQUESTS.md) for configuration and test boundaries.
 
 ## Run locally
 
@@ -54,7 +54,8 @@ Open [the local app](http://127.0.0.1:5173/). The initial build creates the loca
 | Integrations | Async question-provider seam in `lib/providers.ts`; service contracts in `lib/adapters.ts`; explicit Azure/Jira placeholders |
 
 The client boundary retains snapshot polling, demo persona selection, cookie-scoped persistence, action errors and the existing workflow.
-It is exclusively a demo adapter: a future live client must use verified identity and must not treat these persona IDs as credentials or silently fall back to demo data.
+It is exclusively a demo adapter.
+The separate live client uses verified identity and never falls back to persona IDs or demo data.
 
 The demo uses selectable fictional personas, not employee authentication. Separate browsers receive separate workspaces; switch personas within the same browser to demonstrate cross-team collaboration. Reset creates a new demo session and retains the previous database record. Production identity, retention policies, source ACL synchronization, and enterprise tenancy remain future work.
 

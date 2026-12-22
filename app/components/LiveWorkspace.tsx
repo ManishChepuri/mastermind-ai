@@ -1,13 +1,14 @@
 'use client';
 
 import type { Session } from '@supabase/supabase-js';
-import { FileText, FolderKanban, LockKeyhole, RefreshCw, Send } from 'lucide-react';
+import { FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   createLiveClient, describeLiveError, LiveRequestError, openCitedPassage,
-  type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject,
+  type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject, type LiveRequestOptions, type LiveRequestTab,
 } from '@/lib/live-client';
 import LiveSourceUpload from './LiveSourceUpload';
+import { LiveHandoff, LiveInbox, LiveProjectRequests, LiveRequestDetail } from './LiveTeamRequests';
 import ProjectPicker from './ProjectPicker';
 
 type BrandProps = { brand: ReactNode };
@@ -46,7 +47,7 @@ function SignIn({ client, brand }: BrandProps & { client: LiveClient }) {
   return <Entry brand={brand}>
     <section className="panel live-sign-in" aria-labelledby="sign-in-title">
       <h1 id="sign-in-title">Sign in to your workspace</h1>
-      <p>Choose a project you have access to and ask a question from its sources.</p>
+      <p>Ask questions in your projects and follow replies in the team inbox.</p>
       <form className="live-form" onSubmit={signIn}>
         <label htmlFor="live-email">Email</label>
         <input id="live-email" name="email" type="email" autoComplete="username" required disabled={busy} />
@@ -93,10 +94,12 @@ function stillCited(source: OpenSource, entries: LiveAnswer[]) {
     && c.title === source.citation.title && c.excerpt === source.citation.excerpt));
 }
 
-function Questions({ client, token, project, revision, onAccessChanged }: {
-  client: LiveClient; token: string; project: LiveProject; revision: number; onAccessChanged: () => void;
+function Questions({ client, token, project, revision, onAccessChanged, onOpenRequest }: {
+  client: LiveClient; token: string; project: LiveProject; revision: number; onAccessChanged: () => void; onOpenRequest: (id: string) => void;
 }) {
   const [question, setQuestion] = useState('');
+  const [options, setOptions] = useState<LiveRequestOptions | null>(null);
+  const [optionError, setOptionError] = useState(false);
   const [history, setHistory] = useState<LiveAnswer[] | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [source, setSource] = useState<OpenSource | null>(null);
@@ -127,6 +130,17 @@ function Questions({ client, token, project, revision, onAccessChanged }: {
     });
     return () => controller.abort();
   }, [client, project.id, token, revision]);
+
+  useEffect(() => {
+    if (project.visibility !== 'shared') return;
+    const controller = new AbortController();
+    void client.requestOptions(project.id, token, controller.signal).then(result => {
+      if (!controller.signal.aborted) { setOptions(result); setOptionError(false); }
+    }).catch(() => {
+      if (!controller.signal.aborted) { setOptions(null); setOptionError(true); }
+    });
+    return () => controller.abort();
+  }, [client, project.id, project.visibility, token, revision]);
 
   const openSource = source && history && stillCited(source, history) ? source : null;
 
@@ -199,7 +213,11 @@ function Questions({ client, token, project, revision, onAccessChanged }: {
       <form className="live-form" onSubmit={ask}>
         <label htmlFor="live-question">Question</label>
         <textarea id="live-question" maxLength={2000} rows={3} required value={question} disabled={busy}
+          aria-describedby={project.visibility === 'shared' ? 'live-question-sharing' : undefined}
           onChange={event => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+        {project.visibility === 'shared' && <p id="live-question-sharing" className="quiet-note">
+          Your question stays private unless you choose to share it with a verified team.
+        </p>}
         <button className="button primary" type="submit" disabled={busy || !question.trim()}>
           <Send size={15} aria-hidden="true" />{busy ? 'Looking for evidence…' : 'Ask question'}
         </button>
@@ -208,7 +226,9 @@ function Questions({ client, token, project, revision, onAccessChanged }: {
       <span role="status" className="sr-only">{submissionStatus}</span>
     </section>
     <section className="live-result" aria-labelledby="live-history-title">
-      <div className="live-history-heading"><h2 id="live-history-title">Question history</h2><span>Only you can see your questions.</span></div>
+      <div className="live-history-heading"><h2 id="live-history-title">Question history</h2><span>Only you can see this history.</span></div>
+      {optionError && <p className="quiet-note">Team handoff options could not load.{' '}
+        <button type="button" className="text-button" onClick={onAccessChanged}>Refresh handoff options</button></p>}
       {historyError ? <div><p className="live-error" role="alert">{historyError}</p>
         <button type="button" className="text-button" onClick={onAccessChanged}>Refresh history</button></div> :
       history === null ? <p role="status">Loading your question history…</p> : !history.length ?
@@ -218,6 +238,8 @@ function Questions({ client, token, project, revision, onAccessChanged }: {
           <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})}</time>
           <h4>{entry.outcome === 'answer' ? 'Cited answer' : entry.outcome === 'gap' ? 'No matching evidence' : 'Source unavailable'}</h4>
           <p>{entry.message}</p>
+          {entry.outcome === 'gap' && project.visibility === 'shared' && <LiveHandoff client={client} token={token} entry={entry}
+            options={options} onOpen={onOpenRequest} onRefresh={onAccessChanged} />}
           {entry.citations.map(citation => {
             const expanded = openSource?.status === 'ready' && openSource.questionId === entry.id && openSource.citation.start === citation.start;
             return <button type="button" className="citation" key={`${citation.source_id}:${citation.start}`} aria-expanded={expanded}
@@ -246,15 +268,31 @@ function Questions({ client, token, project, revision, onAccessChanged }: {
 function SignedIn({ client, session, brand, signOut }: BrandProps & { client: LiveClient; session: Session; signOut: () => void }) {
   const { state, refresh, revision } = useLiveProjects(client, session.access_token);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [screen, setScreen] = useState<'questions' | 'requests' | 'inbox'>('questions');
+  const [inboxTab, setInboxTab] = useState<LiveRequestTab>('incoming');
+  const [requestId, setRequestId] = useState<string | null>(null);
   const selected = state?.projects.find(project => project.id === selectedId);
+  const shared = { client, token: session.access_token, revision, onRefresh: refresh };
+  const backLabel = screen === 'inbox' ? 'Back to team inbox' : screen === 'requests' ? 'Back to project requests' : 'Back to questions';
+  const changeScreen = (next: typeof screen) => { setRequestId(null); setScreen(next); };
+  const openRequest = (id: string) => { setRequestId(id); window.scrollTo({ top: 0, behavior: 'instant' }); };
   return <div className="app-shell live-shell">
     <aside className="sidebar live-sidebar">
       <Brand brand={brand} />
+      <nav className="live-team-nav" aria-label="Team workflow">
+        <button type="button" className={`nav-item ${screen === 'inbox' ? 'active' : ''}`}
+          aria-current={screen === 'inbox' ? 'page' : undefined} onClick={() => changeScreen('inbox')}>
+          <Inbox size={18} aria-hidden="true" /> Team inbox
+        </button>
+      </nav>
       <nav className="live-projects" aria-label="Projects">
         <div className="nav-label with-action">Projects
           <button type="button" title="Refresh projects" aria-label="Refresh projects" onClick={refresh}><RefreshCw size={15} /></button>
         </div>
-        <ProjectPicker projects={state?.projects ?? []} selectedId={selected?.id} onSelect={setSelectedId} />
+        <ProjectPicker projects={state?.projects ?? []} selectedId={screen === 'inbox' ? null : selected?.id} onSelect={id => {
+          setSelectedId(id);
+          changeScreen('questions');
+        }} />
       </nav>
     </aside>
     <main className="main" id="live-main">
@@ -263,11 +301,20 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
         <button type="button" className="button secondary" onClick={signOut}>Sign out</button>
       </header>
       <div className="page-content live-content">
-        {!state ? <p role="status">Loading your projects…</p> : state.error ?
+        {requestId ? <LiveRequestDetail key={requestId} {...shared} id={requestId} backLabel={backLabel} onBack={() => setRequestId(null)} /> :
+          screen === 'inbox' ? <LiveInbox {...shared} tab={inboxTab} onTabChange={setInboxTab} onOpen={openRequest} /> :
+          !state ? <p role="status">Loading your projects…</p> : state.error ?
           <div className="panel live-empty"><h1>Projects could not load</h1><p role="alert">{state.error}</p>
-            <button type="button" className="button secondary" onClick={refresh}>Try again</button></div> : selected ?
-          <Questions key={selected.id} client={client} token={session.access_token} project={selected} revision={revision} onAccessChanged={refresh}/> :
-          <section className="panel live-empty">
+            <button type="button" className="button secondary" onClick={refresh}>Try again</button></div> : selected ? <>
+          {selected.visibility === 'shared' && <div className="live-request-tabs live-project-tabs" role="group" aria-label="Project view">
+            <button type="button" aria-pressed={screen === 'questions'} onClick={() => changeScreen('questions')}>Questions</button>
+            <button type="button" aria-pressed={screen === 'requests'} onClick={() => changeScreen('requests')}>Project requests</button>
+          </div>}
+          {screen === 'requests' && selected.visibility === 'shared' ?
+            <LiveProjectRequests key={selected.id} {...shared} projectId={selected.id} name={selected.name} onOpen={openRequest} /> :
+            <Questions key={selected.id} client={client} token={session.access_token} project={selected} revision={revision}
+              onAccessChanged={refresh} onOpenRequest={openRequest} />}
+          </> : <section className="panel live-empty">
             <FolderKanban size={24} aria-hidden="true" />
             <h1>{state.projects.length ? 'Choose a project' : 'No projects available'}</h1>
             <p>{state.projects.length ? 'Select a project to ask a question and check its sources.' :

@@ -12,6 +12,29 @@ const answer = z.discriminatedUnion('outcome', [
   z.object({ ...receipt, outcome: z.literal('source_unavailable'), citations: z.array(citation).length(0) }),
 ]);
 
+const id = z.string().uuid();
+const timestamp = z.string().datetime({ offset: true });
+const route = z.object({ id, sending_team: z.string(), receiving_team: z.string(), shared_context: z.string() });
+const requestOptions = z.object({ routes: z.array(route), links: z.array(z.object({ question_id: id, request_id: id })) });
+const requestSummary = z.object({ id, question: z.string(), shared_context: z.string(), sending_team: z.string(),
+  receiving_team: z.string(), created_at: timestamp, reviewed_at: timestamp.nullable(),
+  status: z.enum(['open', 'in_review', 'answered']), jira_status: z.literal('not_connected'), incoming: z.boolean(), outgoing: z.boolean() });
+const replyVersion = z.object({ version: z.number().int().positive(), body: z.string(), created_at: timestamp,
+  approval_status: z.enum(['unapproved', 'approved', 'superseded', 'withdrawn']),
+  approval: z.object({ approved_at: timestamp, withdrawn_at: timestamp.nullable(), sending_team: z.string(),
+    receiving_team: z.string(), scope: z.literal('original_project') }).nullable() });
+const requestDetail = requestSummary.extend({ can_approve: z.boolean(), replies: z.array(replyVersion) });
+const requestPage = z.object({ requests: z.array(requestSummary), next_before: id.nullable() });
+
+export type LiveRequestOptions = z.infer<typeof requestOptions>;
+export type LiveRequestSummary = z.infer<typeof requestSummary>;
+export type LiveTeamRequest = z.infer<typeof requestDetail>;
+export type LiveReplyVersion = z.infer<typeof replyVersion>;
+export type LiveRequestPage = z.infer<typeof requestPage>;
+export type LiveRequestTab = 'incoming' | 'waiting' | 'answered';
+export type LiveRequestAction = { action: 'review' } | { action: 'reply'; body: string } |
+  { action: 'revise'; version: number; body: string } | { action: 'approve' | 'withdraw'; version: number };
+
 export type LiveProject = z.infer<typeof project>;
 export type LiveCitation = z.infer<typeof citation>;
 export type LiveSource = z.infer<typeof source>;
@@ -46,10 +69,16 @@ export class LiveRequestError extends Error {
 export function describeLiveError(error: unknown) {
   if (error instanceof LiveRequestError) {
     if (error.status === 401) return 'Your session has ended. Sign out and sign in again.';
+    if (error.code === 'forbidden') return 'Your team role does not allow this action.';
     if (error.status === 403 || error.status === 404) return 'This content is no longer available to your account.';
     if (error.code === 'question_in_progress') return 'This question is still being answered. Try again in a moment.';
     if (error.code === 'idempotency_conflict') return 'This submission already belongs to a different question. Edit the question to send it again.';
     if (error.code === 'document_exists') return 'This project already has a text source.';
+    if (error.code === 'sensitive_text') return 'Remove possible credentials or sensitive numbers before sharing.';
+    if (error.code === 'handoff_conflict') return 'This question already has a handoff. Refresh your history to open it.';
+    if (error.code === 'reply_conflict') return 'This request changed. Check the latest reply before trying again.';
+    if (error.code === 'unchanged') return 'Edit the reply before saving a new version.';
+    if (error.code === 'approval_missing' || error.code === 'approval_withdrawn') return 'This approval is no longer available.';
     if (error.status === 422) return 'Check the information you entered and try again.';
     if (error.status === 429) return 'Too many requests. Wait a moment and try again.';
   }
@@ -91,6 +120,25 @@ export function createLiveClient() {
     async questions(projectId: string, token: string, signal: AbortSignal) {
       return z.object({ questions: z.array(answer) }).parse(
         await request(`/v1/projects/${encodeURIComponent(projectId)}/questions`, token, signal)).questions;
+    },
+    async requestOptions(projectId: string, token: string, signal: AbortSignal) {
+      return requestOptions.parse(await request(`/v1/projects/${encodeURIComponent(projectId)}/request-options`, token, signal));
+    },
+    async teamRequests(scope: { projectId: string } | { tab: LiveRequestTab }, before: string | null, token: string, signal: AbortSignal) {
+      const params = new URLSearchParams('tab' in scope ? { tab: scope.tab } : {});
+      if (before) params.set('before', before);
+      const path = 'projectId' in scope ? `/v1/projects/${encodeURIComponent(scope.projectId)}/requests` : '/v1/requests';
+      return requestPage.parse(await request(`${path}?${params}`, token, signal));
+    },
+    async teamRequest(requestId: string, token: string, signal: AbortSignal) {
+      return requestDetail.parse(await request(`/v1/requests/${encodeURIComponent(requestId)}`, token, signal));
+    },
+    async sendHandoff(questionId: string, routeId: string, sharedQuestion: string, token: string, signal: AbortSignal) {
+      return requestDetail.parse(await request('/v1/requests', token, signal,
+        { question_id: questionId, route_id: routeId, shared_question: sharedQuestion }));
+    },
+    async updateTeamRequest(requestId: string, action: LiveRequestAction, token: string, signal: AbortSignal) {
+      return requestDetail.parse(await request(`/v1/requests/${encodeURIComponent(requestId)}`, token, signal, action));
     },
     async source(sourceId: string, token: string, signal: AbortSignal) {
       return source.parse(await request(`/v1/documents/${encodeURIComponent(sourceId)}`, token, signal));
