@@ -1,0 +1,233 @@
+"""Live project and single-document retrieval API, separate from the demo."""
+
+import asyncio
+import os
+from typing import Annotated
+from uuid import UUID, uuid4
+
+import httpx
+from fastapi import FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from .question_history import QuestionEntry, QuestionHistory, StoredQuestion, fingerprint, render_question
+from .retrieval import AzureRetrieval, Passage, extractive_pick, passages
+from .supabase import ServiceError, SupabaseSession, trusted_origin, unavailable, verified_session
+
+app = FastAPI(title="MasterMind live API", version="0.3.0")
+
+if web_origin := os.environ.get("MASTERMIND_WEB_ORIGIN"):
+    app.add_middleware(CORSMiddleware, allow_origins=[trusted_origin(web_origin, allow_loopback=True)],
+                       allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
+
+
+class Project(BaseModel):
+    id: UUID
+    organization_id: UUID
+    name: str
+    external_reference: str | None
+    visibility: str
+    can_ingest: bool
+
+
+class ProjectList(BaseModel):
+    projects: list[Project]
+
+
+class DocumentRef(BaseModel):
+    id: UUID
+    project_id: UUID
+    title: str
+
+
+class Document(DocumentRef):
+    content: str
+
+
+class IngestDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    project_id: UUID
+    title: Annotated[str, StringConstraints(min_length=1, max_length=160)]
+    content: Annotated[str, StringConstraints(min_length=1, max_length=8000, pattern=r"^[^\x00]+$")]
+
+
+class Ask(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    project_id: UUID
+    question: Annotated[str, StringConstraints(min_length=1, max_length=2000, pattern=r"^[^\x00]+$")]
+
+
+PROJECT_FIELDS = "id,organization_id,name,external_reference,visibility,creator_id"
+DOCUMENT_FIELDS = "id,project_id,title,content"
+
+
+@app.middleware("http")
+async def prevent_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/v1/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(ServiceError)
+async def service_error(request: Request, exc: ServiceError):
+    return JSONResponse(status_code=exc.status, content={"error": {
+        "code": exc.code, "message": exc.message, "retry": exc.retry,
+        "correlation_id": str(uuid4()),
+    }})
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    # Do not include raw document or question inputs in validation failures.
+    return await service_error(request, ServiceError(422, "invalid_request", "The request was invalid."))
+
+
+def project_summary(row: dict, session: SupabaseSession) -> Project:
+    return Project.model_validate({**row, "can_ingest": UUID(row["creator_id"]) == session.subject})
+
+
+async def visible_project(session: SupabaseSession, project_id: UUID) -> Project:
+    rows = await session.rows("projects", id=f"eq.{project_id}", select=PROJECT_FIELDS)
+    if not rows:
+        raise ServiceError(404, "not_found", "Project not found.")
+    return project_summary(rows[0], session)
+
+
+async def visible_document(session: SupabaseSession, source_id: UUID) -> Document:
+    rows = await session.rows("project_documents", id=f"eq.{source_id}", select=DOCUMENT_FIELDS)
+    if not rows:
+        raise ServiceError(404, "not_found", "Document not found.")
+    return Document.model_validate(rows[0])
+
+
+async def current_document(session: SupabaseSession, project_id: UUID) -> Document | None:
+    rows = await session.rows("project_documents", project_id=f"eq.{project_id}", select=DOCUMENT_FIELDS)
+    return Document.model_validate(rows[0]) if rows else None
+
+
+@app.get("/v1/health")
+async def health():
+    return {"status": "ok"}
+
+
+@app.get("/v1/me/projects", response_model=ProjectList)
+async def projects(request: Request):
+    async with verified_session(request) as session:
+        rows = await session.rows("projects", select=PROJECT_FIELDS, order="name.asc,id.asc")
+        return {"projects": [project_summary(row, session) for row in rows]}
+
+
+@app.get("/v1/projects/{project_id}", response_model=Project)
+async def project(project_id: UUID, request: Request):
+    async with verified_session(request) as session:
+        return await visible_project(session, project_id)
+
+
+@app.post("/v1/documents/ingest", response_model=DocumentRef, status_code=201)
+async def ingest(body: IngestDocument, request: Request):
+    async with verified_session(request) as session:
+        await visible_project(session, body.project_id)
+        return DocumentRef.model_validate(await session.ingest(body.project_id, body.title, body.content))
+
+
+@app.get("/v1/documents/{source_id}", response_model=Document)
+async def document(source_id: UUID, request: Request):
+    async with verified_session(request) as session:
+        return await visible_document(session, source_id)
+
+
+async def choose_passage(session: SupabaseSession, body: Ask) -> tuple[Document, Passage] | None:
+    source = await current_document(session, body.project_id)
+    if source is None:
+        return None
+    mode = os.environ.get("MASTERMIND_LIVE_RETRIEVAL_PROVIDER", "disabled")
+    if mode == "extractive":
+        evidence = passages(source.content)
+        index = extractive_pick(body.question, evidence)
+    elif mode == "azure":
+        try:
+            azure = AzureRetrieval.from_environment()
+            async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as provider_client:
+                if not await azure.search(provider_client, body.question, source.project_id, source.id):
+                    return None
+                # Index results are only hints; only a fresh, visible source reaches the model.
+                source = await visible_document(session, source.id)
+                evidence = passages(source.content)
+                index = await azure.pick(provider_client, body.question, evidence)
+        except (httpx.HTTPError, httpx.InvalidURL, KeyError, IndexError, AttributeError, TypeError, ValueError):
+            raise unavailable() from None
+    else:
+        raise unavailable()
+    if index is None:
+        return None
+    if await visible_document(session, source.id) != source:
+        raise unavailable()
+    return source, evidence[index]
+
+
+@app.get("/v1/projects/{project_id}/questions", response_model=QuestionHistory)
+async def question_history(project_id: UUID, request: Request):
+    async with verified_session(request) as session:
+        await visible_project(session, project_id)
+        rows = await session.rpc("list_project_questions", p_project=str(project_id))
+        saved = [StoredQuestion.model_validate(row) for row in rows]
+        source = await current_document(session, project_id) if any(entry.source_id for entry in saved) else None
+        await visible_project(session, project_id)
+        return QuestionHistory(questions=[render_question(entry, source) for entry in saved])
+
+
+@app.post("/v1/ask", response_model=QuestionEntry)
+async def ask(body: Ask, request: Request, idempotency_key: Annotated[UUID | None, Header()] = None):
+    async with verified_session(request) as session:
+        await visible_project(session, body.project_id)
+        if idempotency_key is None:
+            raise ServiceError(422, "missing_idempotency_key", "Provide an Idempotency-Key for the question.")
+        lease = str(uuid4())
+        result = await session.rpc("claim_project_question", p_project=str(body.project_id),
+                                   p_key=str(idempotency_key), p_question=body.question, p_lease=lease)
+        state = result["state"]
+        if state == "conflict":
+            raise ServiceError(409, "idempotency_conflict", "This key was already used for a different question.")
+        if state == "busy":
+            raise ServiceError(409, "question_in_progress", "This question is still being answered. Try again.", True)
+        if state == "finished":
+            saved = StoredQuestion.model_validate(result["entry"])
+            source = await current_document(session, body.project_id) if saved.source_id else None
+            await visible_project(session, body.project_id)
+            return render_question(saved, source)
+        if state != "claimed":
+            raise unavailable()
+
+        receipt = result["id"]
+        finished = False
+        try:
+            # Bound the work below the database lease, so another caller can retry abandoned work.
+            async with asyncio.timeout(45):
+                selected = await choose_passage(session, body)
+                source, match = selected or (None, None)
+                saved = StoredQuestion(id=receipt, question=body.question, created_at=result["created_at"],
+                                      outcome="answer" if source else "gap", source_id=source.id if source else None,
+                                      source_fingerprint=fingerprint(source) if source else None,
+                                      citation_start=match.start if match else None, citation_end=match.end if match else None)
+                finished = await session.rpc("finish_project_question", p_id=receipt, p_lease=lease,
+                                            p_outcome=saved.outcome, p_source=str(source.id) if source else None,
+                                            p_fingerprint=saved.source_fingerprint, p_start=saved.citation_start,
+                                            p_end=saved.citation_end) is True
+                if not finished:
+                    await visible_project(session, body.project_id)
+                    raise unavailable()
+                current = await current_document(session, body.project_id) if source else None
+                await visible_project(session, body.project_id)
+                return render_question(saved, current)
+        except TimeoutError:
+            raise unavailable() from None
+        finally:
+            if not finished:
+                try:
+                    await session.rpc("release_project_question", p_id=receipt, p_lease=lease)
+                except (httpx.HTTPError, ServiceError, ValueError):
+                    # If release fails, the bounded lease can be reclaimed on the next retry.
+                    pass

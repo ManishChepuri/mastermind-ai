@@ -19,7 +19,10 @@ The alternative lives on `codex/impeccable-redesign`; the original version remai
 - Measure questions, open requests, answer reuse, and actual demo response times.
 - Persist activity in Cloudflare D1, isolated by a browser's HTTP-only demo cookie.
 
-Retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records. There is no live RAG model, Azure connection, external document ingestion, or real Jira ticket creation. Azure and Jira classes are explicit unconfigured placeholders; adding API keys alone does not enable them.
+Demo retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records.
+The demo does not call Azure or create Jira tickets.
+The opt-in live workspace uses real Supabase identity and project permissions, a FastAPI text-ingestion endpoint, and cited local retrieval.
+See [the live workspace setup](docs/IDENTITY_FOUNDATION.md) for configuration and test boundaries.
 
 ## Run locally
 

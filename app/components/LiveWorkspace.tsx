@@ -1,0 +1,316 @@
+'use client';
+
+import type { Session } from '@supabase/supabase-js';
+import { FileText, FolderKanban, LockKeyhole, RefreshCw, Send } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  createLiveClient, describeLiveError, LiveRequestError, openCitedPassage,
+  type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject,
+} from '@/lib/live-client';
+import LiveSourceUpload from './LiveSourceUpload';
+import ProjectPicker from './ProjectPicker';
+
+type BrandProps = { brand: ReactNode };
+
+function Brand({ brand }: BrandProps) {
+  return <div className="brand">{brand}<span>MasterMind<span className="brand-sub">Team intelligence</span></span></div>;
+}
+
+function Entry({ brand, children }: BrandProps & { children: ReactNode }) {
+  return <main className="live-entry"><div className="live-entry-brand"><Brand brand={brand} /></div>{children}</main>;
+}
+
+function SignIn({ client, brand }: BrandProps & { client: LiveClient }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      const { error: failure } = await client.auth.signInWithPassword({
+        email: String(fields.get('email') ?? '').trim(), password: String(fields.get('password') ?? ''),
+      });
+      if (failure) setError(failure.status === 429 ? 'Too many attempts. Wait and try again.' :
+        failure.status === 400 ? 'The email or password did not match. Try again.' : 'Sign-in is unavailable. Try again.');
+    } catch {
+      setError('Sign-in is unavailable. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Entry brand={brand}>
+    <section className="panel live-sign-in" aria-labelledby="sign-in-title">
+      <h1 id="sign-in-title">Sign in to your workspace</h1>
+      <p>Choose a project you have access to and ask a question from its sources.</p>
+      <form className="live-form" onSubmit={signIn}>
+        <label htmlFor="live-email">Email</label>
+        <input id="live-email" name="email" type="email" autoComplete="username" required disabled={busy} />
+        <label htmlFor="live-password">Password</label>
+        <input id="live-password" name="password" type="password" autoComplete="current-password" required disabled={busy} />
+        {error && <p className="live-error" role="alert">{error}</p>}
+        <button type="submit" className="button primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+    </section>
+  </Entry>;
+}
+
+function useLiveProjects(client: LiveClient, token: string) {
+  const [state, setState] = useState<{ projects: LiveProject[]; error: string } | null>(null);
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(value => value + 1);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void client.listProjects(token, controller.signal).then(projects => {
+      if (!controller.signal.aborted) setState({ projects, error: '' });
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setState({ projects: [], error: describeLiveError(error) });
+    });
+    return () => controller.abort();
+  }, [client, token, revision]);
+
+  useEffect(() => {
+    const revalidate = () => setRevision(value => value + 1);
+    window.addEventListener('focus', revalidate);
+    const timer = window.setInterval(revalidate, 30000);
+    return () => { window.removeEventListener('focus', revalidate); window.clearInterval(timer); };
+  }, []);
+
+  return { state, refresh, revision };
+}
+
+type SourceState = { status: 'loading' } | { status: 'ready'; span: ReturnType<typeof openCitedPassage> };
+type OpenSource = { questionId: string; citation: LiveCitation } & SourceState;
+
+function stillCited(source: OpenSource, entries: LiveAnswer[]) {
+  return entries.some(entry => entry.id === source.questionId && entry.citations.some(c =>
+    c.source_id === source.citation.source_id && c.start === source.citation.start && c.end === source.citation.end
+    && c.title === source.citation.title && c.excerpt === source.citation.excerpt));
+}
+
+function Questions({ client, token, project, revision, onAccessChanged }: {
+  client: LiveClient; token: string; project: LiveProject; revision: number; onAccessChanged: () => void;
+}) {
+  const [question, setQuestion] = useState('');
+  const [history, setHistory] = useState<LiveAnswer[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [source, setSource] = useState<OpenSource | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [submissionStatus, setSubmissionStatus] = useState('');
+  const attempt = useRef<{ text: string; key: string } | null>(null);
+  const askRequest = useRef<AbortController | null>(null);
+  const sourceRequest = useRef<AbortController | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
+  const sourceTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => () => { askRequest.current?.abort(); sourceRequest.current?.abort(); }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    void client.questions(project.id, token, controller.signal).then(entries => {
+      if (controller.signal.aborted) return;
+      setHistory(entries);
+      setSource(open => open && stillCited(open, entries) ? open : null);
+      setHistoryError('');
+    }).catch((failure: unknown) => {
+      if (controller.signal.aborted) return;
+      sourceRequest.current?.abort();
+      setHistory([]);
+      setSource(null);
+      setHistoryError(describeLiveError(failure));
+    });
+    return () => controller.abort();
+  }, [client, project.id, token, revision]);
+
+  const openSource = source && history && stillCited(source, history) ? source : null;
+
+  function closeSource() {
+    sourceRequest.current?.abort();
+    setSource(null);
+    sourceTrigger.current?.focus();
+  }
+
+  function failed(failure: unknown) {
+    setError(describeLiveError(failure));
+    if (failure instanceof LiveRequestError && [401, 403, 404].includes(failure.status)) {
+      historyRequest.current?.abort();
+      setHistory([]);
+      setSource(null);
+      onAccessChanged();
+    }
+  }
+
+  async function ask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text || askRequest.current) return;
+    if (attempt.current?.text !== text) attempt.current = { text, key: crypto.randomUUID() };
+    const controller = new AbortController();
+    askRequest.current = controller;
+    setBusy(true);
+    setError('');
+    setSubmissionStatus('');
+    try {
+      const result = await client.ask(project.id, text, attempt.current.key, token, controller.signal);
+      if (controller.signal.aborted) return;
+      historyRequest.current?.abort();
+      setHistory(entries => [result, ...(entries ?? []).filter(entry => entry.id !== result.id)].slice(0, 50));
+      setHistoryError('');
+      setQuestion('');
+      setSubmissionStatus('Question saved to history.');
+      attempt.current = null;
+      onAccessChanged();
+    } catch (failure) {
+      if (!controller.signal.aborted) failed(failure);
+    } finally {
+      askRequest.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  async function showSource(questionId: string, citation: LiveCitation) {
+    sourceRequest.current?.abort();
+    const controller = new AbortController();
+    sourceRequest.current = controller;
+    setError('');
+    setSource({ status: 'loading', questionId, citation });
+    try {
+      const document = await client.source(citation.source_id, token, controller.signal);
+      const span = openCitedPassage(citation, document, project.id);
+      if (!controller.signal.aborted) setSource({ status: 'ready', questionId, citation, span });
+    } catch (failure) {
+      if (!controller.signal.aborted) { setSource(null); failed(failure); }
+    }
+  }
+
+  return <>
+    <div className="page-heading live-heading">
+      <div><h1>{project.name}</h1><p>Find answers in this project’s permitted sources.</p></div>
+      <span className="tag neutral"><LockKeyhole size={13} aria-hidden="true" />{project.visibility === 'shared' ? 'Shared project' : 'Private project'}</span>
+    </div>
+    <section className="panel live-question" aria-labelledby="live-ask-title">
+      <h2 id="live-ask-title">Ask a project question</h2>
+      <form className="live-form" onSubmit={ask}>
+        <label htmlFor="live-question">Question</label>
+        <textarea id="live-question" maxLength={2000} rows={3} required value={question} disabled={busy}
+          onChange={event => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+        <button className="button primary" type="submit" disabled={busy || !question.trim()}>
+          <Send size={15} aria-hidden="true" />{busy ? 'Looking for evidence…' : 'Ask question'}
+        </button>
+      </form>
+      {error && <p className="live-error" role="alert">{error}</p>}
+      <span role="status" className="sr-only">{submissionStatus}</span>
+    </section>
+    <section className="live-result" aria-labelledby="live-history-title">
+      <div className="live-history-heading"><h2 id="live-history-title">Question history</h2><span>Only you can see your questions.</span></div>
+      {historyError ? <div><p className="live-error" role="alert">{historyError}</p>
+        <button type="button" className="text-button" onClick={onAccessChanged}>Refresh history</button></div> :
+      history === null ? <p role="status">Loading your question history…</p> : !history.length ?
+      <p className="quiet-note">Questions you ask in this project will appear here.</p> : history.map(entry => <Fragment key={entry.id}>
+        <article className="panel live-answer" aria-labelledby={`question-${entry.id}`}>
+          <h3 id={`question-${entry.id}`}>{entry.question}</h3>
+          <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})}</time>
+          <h4>{entry.outcome === 'answer' ? 'Cited answer' : entry.outcome === 'gap' ? 'No matching evidence' : 'Source unavailable'}</h4>
+          <p>{entry.message}</p>
+          {entry.citations.map(citation => {
+            const expanded = openSource?.status === 'ready' && openSource.questionId === entry.id && openSource.citation.start === citation.start;
+            return <button type="button" className="citation" key={`${citation.source_id}:${citation.start}`} aria-expanded={expanded}
+              onClick={event => {
+                sourceTrigger.current = event.currentTarget;
+                if (expanded) closeSource(); else void showSource(entry.id, citation);
+              }}>
+              <FileText size={16} aria-hidden="true" /><span>{citation.title}</span>
+            </button>;
+          })}
+        </article>
+        {openSource?.questionId === entry.id && (openSource.status === 'loading' ?
+          <p role="status" className="quiet-note">Checking access to the source…</p> :
+          <section className="panel live-source" aria-labelledby="live-source-title">
+            <div className="panel-heading"><h3 id="live-source-title">{openSource.citation.title}</h3>
+              <button className="text-button" type="button" onClick={closeSource}>Close source</button></div>
+            <p className="quiet-note">The cited passage is highlighted.</p>
+            <blockquote>{openSource.span.before}<mark>{openSource.span.excerpt}</mark>{openSource.span.after}</blockquote>
+          </section>)}
+      </Fragment>)}
+    </section>
+    {project.can_ingest && <LiveSourceUpload client={client} projectId={project.id} token={token} />}
+  </>;
+}
+
+function SignedIn({ client, session, brand, signOut }: BrandProps & { client: LiveClient; session: Session; signOut: () => void }) {
+  const { state, refresh, revision } = useLiveProjects(client, session.access_token);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = state?.projects.find(project => project.id === selectedId);
+  return <div className="app-shell live-shell">
+    <aside className="sidebar live-sidebar">
+      <Brand brand={brand} />
+      <nav className="live-projects" aria-label="Projects">
+        <div className="nav-label with-action">Projects
+          <button type="button" title="Refresh projects" aria-label="Refresh projects" onClick={refresh}><RefreshCw size={15} /></button>
+        </div>
+        <ProjectPicker projects={state?.projects ?? []} selectedId={selected?.id} onSelect={setSelectedId} />
+      </nav>
+    </aside>
+    <main className="main" id="live-main">
+      <header className="topbar live-topbar">
+        <div className="live-account"><span>Workspace</span><small>{session.user.email}</small></div>
+        <button type="button" className="button secondary" onClick={signOut}>Sign out</button>
+      </header>
+      <div className="page-content live-content">
+        {!state ? <p role="status">Loading your projects…</p> : state.error ?
+          <div className="panel live-empty"><h1>Projects could not load</h1><p role="alert">{state.error}</p>
+            <button type="button" className="button secondary" onClick={refresh}>Try again</button></div> : selected ?
+          <Questions key={selected.id} client={client} token={session.access_token} project={selected} revision={revision} onAccessChanged={refresh}/> :
+          <section className="panel live-empty">
+            <FolderKanban size={24} aria-hidden="true" />
+            <h1>{state.projects.length ? 'Choose a project' : 'No projects available'}</h1>
+            <p>{state.projects.length ? 'Select a project to ask a question and check its sources.' :
+              'Ask a project owner to grant your account access, then refresh your projects.'}</p>
+          </section>}
+      </div>
+    </main>
+  </div>;
+}
+
+export default function LiveWorkspace({ brand }: BrandProps) {
+  const [client] = useState(() => {
+    try { return createLiveClient(); } catch { return null; }
+  });
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
+  useEffect(() => {
+    if (!client) return;
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, active) => setSession(active));
+    return () => subscription.unsubscribe();
+  }, [client]);
+
+  async function signOut() {
+    if (!client || signingOut) return;
+    setSigningOut(true);
+    setSignOutError('');
+    try {
+      const { error } = await client.auth.signOut({ scope: 'local' });
+      if (error) setSignOutError('Couldn’t sign out. Try again.');
+      else setSession(null);
+    } catch {
+      setSignOutError('Couldn’t sign out. Try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  if (!client) return <Entry brand={brand}><h1>Workspace unavailable</h1><p>The live workspace is not configured.</p></Entry>;
+  if (signingOut) return <Entry brand={brand}><p role="status">Signing out…</p></Entry>;
+  if (signOutError && session) return <Entry brand={brand}><p className="live-error" role="alert">{signOutError}</p>
+    <button className="button primary" type="button" onClick={() => void signOut()}>Retry sign out</button></Entry>;
+  if (session === undefined) return <Entry brand={brand}><p role="status">Checking your session…</p></Entry>;
+  if (!session) return <SignIn client={client} brand={brand} />;
+  return <SignedIn key={session.user.id} client={client} session={session} brand={brand} signOut={() => void signOut()} />;
+}

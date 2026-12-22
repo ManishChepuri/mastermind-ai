@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+__pycache__/
+.pytest_cache/
 
 # next.js
 /.next/

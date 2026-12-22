@@ -1,0 +1,9 @@
+# Direct dependencies for the Python API and its test suite.
+# Regenerate requirements.txt from the repository root:
+# uv pip compile backend/requirements.in --generate-hashes --universal --python-version 3.14 --only-binary :all: --emit-build-options -o backend/requirements.txt
+fastapi==0.168.4
+httpx==0.28.1
+uvicorn==0.58.0
+# Starlette TestClient's supported transport.
+pytest==9.2.0
+httpx2==2.18.1
