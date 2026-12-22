@@ -15,8 +15,10 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from .question_history import QuestionEntry, QuestionHistory, StoredQuestion, fingerprint, render_question
 from .retrieval import AzureRetrieval, Passage, extractive_pick, passages
 from .supabase import ServiceError, SupabaseSession, trusted_origin, unavailable, verified_session
+from .team_requests import router as team_requests_router
 
-app = FastAPI(title="MasterMind live API", version="0.3.0")
+app = FastAPI(title="MasterMind live API", version="0.4.0")
+app.include_router(team_requests_router)
 
 if web_origin := os.environ.get("MASTERMIND_WEB_ORIGIN"):
     app.add_middleware(CORSMiddleware, allow_origins=[trusted_origin(web_origin, allow_loopback=True)],
