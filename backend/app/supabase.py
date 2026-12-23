@@ -60,18 +60,19 @@ class SupabaseSession:
             raise unavailable()
         return response.json()
 
-    async def ingest(self, project_id: UUID, title: str, content: str) -> dict:
+    async def ingest(self, project_id: UUID, title: str, content: str, source_format: str, is_policy: bool) -> dict:
         response = await self.client.post(
             f"{self.origin}/rest/v1/project_documents",
             headers={**self.headers, "Prefer": "return=representation"},
-            json={"project_id": str(project_id), "title": title, "content": content},
+            json={"project_id": str(project_id), "title": title, "content": content,
+                  "source_format": source_format, "is_policy": is_policy},
         )
         if response.status_code == 401:
             raise unauthorized()
         if response.status_code == 403:
             raise ServiceError(403, "forbidden", "Only the project creator can ingest a document.")
         if response.status_code == 409 and response.json().get("code") == "23505":
-            raise ServiceError(409, "document_exists", "The project already has a document.")
+            raise ServiceError(409, "document_exists", "The project already has this document.")
         if response.status_code != 201:
             raise unavailable()
         [row] = response.json()

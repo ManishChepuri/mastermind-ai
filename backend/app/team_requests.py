@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from .live_knowledge import index_profile
 from .supabase import ServiceError, SupabaseSession, unavailable, verified_session
 
 router = APIRouter(prefix="/v1")
@@ -59,6 +60,7 @@ class ReplyVersion(BaseModel):
     created_at: datetime
     approval_status: Literal["unapproved", "approved", "superseded", "withdrawn"]
     approval: Approval | None
+    index_status: Literal["pending", "failed", "ready", "unavailable"] | None = None
 
 
 class TeamRequest(RequestSummary):
@@ -164,13 +166,22 @@ async def inbox(request: Request, tab: RequestTab = "incoming", before: UUID | N
                                  p_before=str(before) if before else None)
 
 
+async def with_index_status(session: SupabaseSession, detail: TeamRequest) -> TeamRequest:
+    approved = [reply for reply in detail.replies if reply.approval_status == "approved"]
+    if approved:
+        statuses = await session.rpc("get_approved_index_status", p_request=str(detail.id), p_profile=index_profile())
+        for reply in approved:
+            reply.index_status = statuses.get(str(reply.version), "unavailable")
+    return detail
+
+
 @router.get("/requests/{request_id}", response_model=TeamRequest)
 async def request_detail(request_id: UUID, request: Request):
     async with verified_session(request) as session:
         detail = await session.rpc("get_team_request", p_request=str(request_id))
         if detail is None:
             raise not_found()
-        return detail
+        return await with_index_status(session, TeamRequest.model_validate(detail))
 
 
 @router.post("/requests", response_model=TeamRequest)
@@ -183,5 +194,6 @@ async def send_handoff(body: Handoff, request: Request):
 @router.post("/requests/{request_id}", response_model=TeamRequest)
 async def update_request(request_id: UUID, body: Update, request: Request):
     async with verified_session(request) as session:
-        return command_result(await session.rpc("update_team_request", p_request=str(request_id), p_action=body.action,
-                                                p_version=getattr(body, "version", None), p_body=getattr(body, "body", None)))
+        detail = command_result(await session.rpc("update_team_request", p_request=str(request_id), p_action=body.action,
+                                                  p_version=getattr(body, "version", None), p_body=getattr(body, "body", None)))
+        return await with_index_status(session, detail)
