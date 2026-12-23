@@ -206,6 +206,17 @@ export function createLiveClient() {
 
 export type LiveClient = ReturnType<typeof createLiveClient>;
 
+export function jiraIssueUrl(request: Pick<LiveRequestSummary, 'jira_mode' | 'jira_status' | 'jira_key' | 'jira_url'>) {
+  if (request.jira_mode !== 'sandbox' || request.jira_status !== 'delivered' || !request.jira_url || !request.jira_key) return null;
+  try {
+    const url = new URL(request.jira_url);
+    return url.protocol === 'https:' && url.hostname.endsWith('.atlassian.net') && !url.port && !url.username && !url.password &&
+      !url.search && !url.hash && url.pathname === `/browse/${encodeURIComponent(request.jira_key)}` ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function openCitedPassage(citation: LiveCitation, document: LiveSource, projectId: string) {
   const text = Array.from(document.content);
   if (document.id !== citation.source_id || document.project_id !== projectId || document.title !== citation.title

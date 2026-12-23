@@ -138,7 +138,7 @@ def test_history_retry_and_revocation(monkeypatch):
                 assert submit(api, author).json() == masked
                 [stored] = raw_history(author)
                 assert stored["source_id"] is None and stored["source_fingerprint"] is None
-                assert len(evaluations) == 3  # Includes teammate's own submission, not either replay.
+                assert len(evaluations) == 2  # The two successful authors' submissions, not disabled mode or replay.
                 print("PASS revoked project loses history; deleted source is masked on reload, replay, and direct RPC")
         finally:
             checked("DELETE", "/rest/v1/organizations", params={"id": f"eq.{org}"})

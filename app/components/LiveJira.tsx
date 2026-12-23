@@ -2,7 +2,7 @@
 
 import { ArrowUpRight, ChevronRight, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { describeLiveError, type LiveClient, type LiveProjectActivity, type LiveRequestSummary } from '@/lib/live-client';
+import { describeLiveError, jiraIssueUrl, type LiveClient, type LiveProjectActivity, type LiveRequestSummary } from '@/lib/live-client';
 
 const jiraStatus = {
   not_connected: 'Not mapped', queued: 'Queued', reconciling: 'Checking for an existing issue',
@@ -34,6 +34,7 @@ export function JiraSummary({ request }: { request: LiveRequestSummary }) {
 }
 
 export function JiraDelivery({ request, busy, onRetry }: { request: LiveRequestSummary; busy: boolean; onRetry: () => void }) {
+  const issueUrl = jiraIssueUrl(request);
   const closedWithoutReply = request.jira_issue_status === 'done' && request.status !== 'answered';
   return <section className="live-jira-delivery" aria-labelledby="live-jira-title">
     <div className="live-history-heading"><h3 id="live-jira-title">{request.jira_mode ? modeName[request.jira_mode] : 'Jira'}</h3>
@@ -48,7 +49,7 @@ export function JiraDelivery({ request, busy, onRetry }: { request: LiveRequestS
       : problems[request.jira_problem]}</p>}
     {request.jira_status === 'needs_attention' && !request.jira_key && <p className="quiet-note">Retry only checks for an existing issue; it does not create another one.</p>}
     {request.jira_key && <p className="live-jira-meta">
-      {request.jira_url ? <a href={request.jira_url} target="_blank" rel="noopener noreferrer" className="live-jira-link">
+      {issueUrl ? <a href={issueUrl} target="_blank" rel="noopener noreferrer" className="live-jira-link">
         Open {request.jira_key} in Jira <ArrowUpRight size={15} aria-hidden="true" />
       </a> : <strong>{request.jira_key}</strong>}
       {request.jira_issue_status && <span>Issue status: {issueStatus[request.jira_issue_status]}</span>}
