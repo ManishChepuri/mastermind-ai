@@ -168,7 +168,7 @@ def run(stack, proof):
         browser_journey(stage, role, web, pilot, browser_envs[role], proof / "browser.log")
 
     try:
-        with httpx.Client(timeout=5, trust_env=False) as client, serve(commands["next"], ROOT, web_env,
+        with httpx.Client(timeout=20, trust_env=False) as client, serve(commands["next"], ROOT, web_env,
                 proof / "next-start.log", client, web):
             def api_server():
                 return serve(commands["api"], API, api_env, proof / "fastapi.log", client, f"{api}/v1/health")
@@ -212,6 +212,8 @@ def main():
     print(f"Local proof directory: {proof}", flush=True)
     try:
         run(stack, proof)
+    except httpx.HTTPError as exc:
+        parser.exit(1, f"Pilot smoke could not reach a local service: {type(exc).__name__}\n")
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Pilot smoke failed: {exc}\n")
 

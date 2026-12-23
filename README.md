@@ -21,7 +21,7 @@ See [DESIGN.md](DESIGN.md) for visual tokens and [.impeccable/design.json](.impe
 
 Demo retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records.
 The demo does not call Azure or create Jira tickets.
-The opt-in live workspace uses Supabase identity and project permissions, plus FastAPI for text ingestion, local retrieval, and team requests.
+The opt-in live workspace uses Supabase identity and project permissions, with FastAPI for scoped source ingestion, retrieval, and team requests.
 See [the authenticated pilot runbook](docs/PILOT.md) for the repeatable fictional-company seed, native Next production smoke and hosted prerequisites.
 The [pilot acceptance checklist](docs/PILOT_ACCEPTANCE.md) distinguishes independent local profiles, simulated providers and unverified hosted behavior.
 See [identity](docs/IDENTITY_FOUNDATION.md), [team requests](docs/TEAM_REQUESTS.md), and [retrieval and indexing](docs/LIVE_KNOWLEDGE.md) for the live API and provider contracts.

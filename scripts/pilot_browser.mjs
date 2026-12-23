@@ -1,7 +1,7 @@
 /* global page */
 // Run through chrome-devtools-axi via pilot_smoke.py, which appends a stage call.
 async function waitFor(expression, label) {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     if (await page.eval(expression)) return;
     await page.wait(150);

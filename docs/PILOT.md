@@ -90,6 +90,8 @@ To reset, use a new private directory and fresh ports, or verify the Compose pro
 `down --volumes` permanently removes that project’s synthetic database, including its users, questions and requests.
 Keep no old profiles or password files in use after resetting; create new credentials with the setup above.
 Never use a broad Docker prune, reset a shared Supabase instance, or point Compose at a shared project name.
+If Docker Desktop cannot mount recently rebased files, copy the committed `pilot/` and `supabase/migrations/` directories together into private scratch and use that copy for all Compose commands.
+Keep the Compose files and migrations at the same commit.
 
 ## Hosted topology and authority gates
 
@@ -103,7 +105,7 @@ No deployment, linking, account provisioning or hosted secret changes are done b
 **Next build settings:** Next.js framework preset, repository root, Node 22.x or another Vercel-supported major that meets the package minimum, `npm ci` with build dependencies, and `npm run build:next`.
 Do not use the repository’s Worker commands `npm run build` or `npm start` for this project.
 Native live builds reject a missing or invalid public key before bundling.
-With Vercel’s `VERCEL=1` system variable, they also require live mode and reject non-HTTPS or loopback service origins.
+Expose Vercel’s system environment variables on the approved project so `VERCEL=1` also requires live mode and rejects non-HTTPS or loopback service origins.
 The following four values are public and fixed into the compiled client, so changing an origin requires a rebuilt deployment:
 
 | Web environment variable | Intended value |
