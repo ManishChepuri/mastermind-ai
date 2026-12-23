@@ -106,4 +106,3 @@ async def resolve_hybrid(session: SupabaseSession, project: UUID, question: str)
         return RetrievalReceipt(decision="handoff_available", route_id=selected[0].id, team=selected[0].team), expected
     except (httpx.HTTPError, httpx.InvalidURL, KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError):
         raise unavailable() from None
-
