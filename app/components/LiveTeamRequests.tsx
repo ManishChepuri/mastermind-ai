@@ -3,7 +3,7 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Inbox, RefreshCw, Send } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  describeLiveError, LiveRequestError, type LiveAnswer, type LiveClient, type LiveReplyVersion,
+  describeLiveError, jiraIssueUrl, LiveRequestError, type LiveAnswer, type LiveClient, type LiveReplyVersion,
   type LiveRequestAction, type LiveRequestOptions, type LiveRequestPage, type LiveRequestSummary,
   type LiveRequestTab, type LiveTeamRequest,
 } from '@/lib/live-client';
@@ -20,6 +20,18 @@ const tabs: { id: LiveRequestTab; name: string; empty: string }[] = [
 
 function DateTime({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>;
+}
+
+const jiraLabels = { not_connected: 'Not connected', queued: 'Queued', reconciling: 'Checking for an existing issue',
+  delivered: 'Delivered', failed: 'Delivery failed', needs_attention: 'Needs attention' };
+
+function JiraStatus({ request }: { request: LiveRequestSummary }) {
+  const link = jiraIssueUrl(request);
+  if (link) return <a href={link} target="_blank" rel="noreferrer">{request.jira_key} · Open Jira issue</a>;
+  if (request.jira_status === 'delivered' && request.jira_key) {
+    return <>{request.jira_mode === 'synthetic' ? 'Synthetic issue' : 'Issue'} {request.jira_key}</>;
+  }
+  return <>{jiraLabels[request.jira_status]}</>;
 }
 
 function RequestStatus({ status }: { status: LiveRequestSummary['status'] }) {
@@ -278,7 +290,7 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
           <div><dt>Sent</dt><dd><DateTime value={data.created_at} /></dd></div>
           {data.reviewed_at && <div><dt>Reviewed</dt><dd><DateTime value={data.reviewed_at} /></dd></div>}
           <div><dt>Request ID</dt><dd>{data.id}</dd></div>
-          <div><dt>Jira</dt><dd>Not connected</dd></div>
+          <div><dt>Jira</dt><dd><JiraStatus request={data} /></dd></div>
         </dl>
       </article>
       <section className="live-replies" aria-labelledby="live-reply-title">

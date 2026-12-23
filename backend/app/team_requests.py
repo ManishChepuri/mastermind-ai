@@ -41,7 +41,10 @@ class RequestSummary(BaseModel):
     status: Literal["open", "in_review", "answered"]
     incoming: bool
     outgoing: bool
-    jira_status: Literal["not_connected"]
+    jira_status: Literal["not_connected", "queued", "reconciling", "delivered", "failed", "needs_attention"]
+    jira_mode: Literal["sandbox", "synthetic"] | None = None
+    jira_key: str | None = None
+    jira_url: str | None = None
 
 
 class Approval(BaseModel):

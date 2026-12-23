@@ -28,7 +28,10 @@ const route = z.object({ id, sending_team: z.string(), receiving_team: z.string(
 const requestOptions = z.object({ routes: z.array(route), links: z.array(z.object({ question_id: id, request_id: id })) });
 const requestSummary = z.object({ id, question: z.string(), shared_context: z.string(), sending_team: z.string(),
   receiving_team: z.string(), created_at: timestamp, reviewed_at: timestamp.nullable(),
-  status: z.enum(['open', 'in_review', 'answered']), jira_status: z.literal('not_connected'), incoming: z.boolean(), outgoing: z.boolean() });
+  status: z.enum(['open', 'in_review', 'answered']),
+  jira_status: z.enum(['not_connected', 'queued', 'reconciling', 'delivered', 'failed', 'needs_attention']),
+  jira_mode: z.enum(['sandbox', 'synthetic']).nullable().default(null), jira_key: z.string().nullable().default(null),
+  jira_url: z.string().nullable().default(null), incoming: z.boolean(), outgoing: z.boolean() });
 const replyVersion = z.object({ version: z.number().int().positive(), body: z.string(), created_at: timestamp,
   approval_status: z.enum(['unapproved', 'approved', 'superseded', 'withdrawn']),
   index_status: z.union([indexStatus, z.literal('unavailable')]).nullable(),
@@ -179,6 +182,17 @@ export function createLiveClient() {
 }
 
 export type LiveClient = ReturnType<typeof createLiveClient>;
+
+export function jiraIssueUrl(request: Pick<LiveRequestSummary, 'jira_mode' | 'jira_status' | 'jira_key' | 'jira_url'>) {
+  if (request.jira_mode !== 'sandbox' || request.jira_status !== 'delivered' || !request.jira_url || !request.jira_key) return null;
+  try {
+    const url = new URL(request.jira_url);
+    return url.protocol === 'https:' && url.hostname.endsWith('.atlassian.net') && !url.port && !url.username && !url.password &&
+      !url.search && !url.hash && url.pathname === `/browse/${encodeURIComponent(request.jira_key)}` ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export function openCitedPassage(citation: LiveCitation, document: LiveSource, projectId: string) {
   const text = Array.from(document.content);
