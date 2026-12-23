@@ -1,7 +1,7 @@
 # Live team requests
 
 This increment handles requests, replies, and version-specific approvals in Supabase and FastAPI.
-It does not add Jira delivery, approved-answer retrieval or indexing, or calls to cloud services.
+For the separate Jira delivery worker, Platform intake, and project activity, see `docs/JIRA_PILOT.md`.
 The default demo is unchanged.
 
 ## Configure a fictional local workspace
@@ -54,7 +54,7 @@ Approval is recorded but does not publish guidance to search.
   No response version is read by retrieval in this increment.
 - The same gap receipt and handoff payload can be replayed safely.
   Equivalent pending handoffs for the same requester and route link to one request; different senders do not get silently merged.
-  Amendments, approved versions, and review actions are not external notifications or external writes.
+  Amendments, approved versions, and review actions do not write to Jira.
 
 ## API
 
