@@ -12,7 +12,7 @@ const citation = z.object({ source_id: z.string().uuid(), title: z.string(), exc
   page: z.number().int().positive().nullable() });
 const source = z.object({ id: z.string().uuid(), project_id: z.string().uuid(), title: z.string(), content: z.string() });
 const knowledgeSource = source.omit({ content: true }).extend({ kind: sourceKind, owner: z.string(),
-  version: z.number().int().positive().nullable(), published_at: z.string().datetime({ offset: true }), index_status: indexStatus,
+  version: z.number().int().positive().nullable(), published_at: z.string().datetime({ offset: true }), index_status: indexStatus.nullable(),
   revision: z.string() });
 const receipt = { id: z.string().uuid(), question: z.string(), created_at: z.string().datetime({ offset: true }),
   message: z.string(), route_id: z.string().uuid().nullable() };

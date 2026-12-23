@@ -190,6 +190,9 @@ def test_team_request_delivery_and_versioned_approval(workspace, monkeypatch):
         approved = ok(post(jordan, v1, path=path))["replies"][0]
         audience = approved["approval"]
         assert approved["approval_status"] == "approved" and audience["scope"] == "original_project"
+        assert approved["index_status"] is None
+        knowledge = ok(api.get(f"{project_path}/knowledge", headers=priya))
+        assert any(s["kind"] == "approved_answer" for s in knowledge) and all(s["index_status"] is None for s in knowledge)
         assert audience["sending_team_id"] == f["sender"] and audience["receiving_team_id"] == f["receiver"]
         assert ok(post(jordan, v1, path=path))["replies"][0]["approval"] == audience
         assert ask(session=priya, text=question)["outcome"] == "gap"  # No approved answer retrieval.

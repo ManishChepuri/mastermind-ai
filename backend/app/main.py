@@ -82,7 +82,7 @@ class SourceReference(DocumentRef):
     version: int | None
     published_at: str
     revision: str
-    index_status: Literal["pending", "ready", "failed"]
+    index_status: Literal["pending", "ready", "failed"] | None
 
 
 PROJECT_FIELDS = "id,organization_id,name,external_reference,visibility,creator_id"
@@ -217,9 +217,11 @@ async def source(source_id: UUID, request: Request):
 async def knowledge(project_id: UUID, request: Request):
     async with verified_session(request) as session:
         await visible_project(session, project_id)
-        sources = await read_knowledge(session, project=project_id, profile=index_profile())
+        profile = index_profile()
+        sources = await read_knowledge(session, project=project_id, profile=profile)
         await visible_project(session, project_id)
-        return [source.model_dump(mode="json", exclude={"content", "question"}) for source in sources]
+        return [{**source.model_dump(mode="json", exclude={"content", "question"}),
+                 "index_status": source.index_status if profile else None} for source in sources]
 
 
 async def choose_passage(session: SupabaseSession, body: Ask) -> tuple[Document, Passage] | None:

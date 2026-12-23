@@ -68,8 +68,8 @@ export default function LiveKnowledge({ client, token, project, revision, onRefr
                 {source.version === null ? '' : ` · Version ${source.version}`} ·{' '}
                 <time dateTime={source.published_at}>{new Date(source.published_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time>
               </span></span>
-            <span className={`tag ${source.index_status === 'ready' ? 'success' : source.index_status === 'failed' ? 'warm' : 'neutral'}`}>
-              {indexLabels[source.index_status]}</span>
+            {source.index_status && <span className={`tag ${source.index_status === 'ready' ? 'success' :
+              source.index_status === 'failed' ? 'warm' : 'neutral'}`}>{indexLabels[source.index_status]}</span>}
             <ChevronRight className="live-request-chevron" size={16} aria-hidden="true" />
           </button></li>;
         })}

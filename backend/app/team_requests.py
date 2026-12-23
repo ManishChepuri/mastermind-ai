@@ -256,8 +256,9 @@ async def inbox(request: Request, tab: RequestTab = "incoming", before: UUID | N
 
 async def with_index_status(session: SupabaseSession, detail: TeamRequest) -> TeamRequest:
     approved = [reply for reply in detail.replies if reply.approval_status == "approved"]
-    if approved:
-        statuses = await session.rpc("get_approved_index_status", p_request=str(detail.id), p_profile=index_profile())
+    profile = index_profile()
+    if approved and profile:
+        statuses = await session.rpc("get_approved_index_status", p_request=str(detail.id), p_profile=profile)
         for reply in approved:
             reply.index_status = statuses.get(str(reply.version), "unavailable")
     return detail
