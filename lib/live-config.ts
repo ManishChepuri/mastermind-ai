@@ -22,7 +22,7 @@ export function isSupabasePublicKey(key: string) {
   }
 }
 
-export function validateNativePilotEnvironment(env: NodeJS.ProcessEnv) {
+export function validateNativePilotEnvironment(env: Readonly<Record<string, string | undefined>>) {
   const vercel = env.VERCEL === '1';
   if (vercel && env.NEXT_PUBLIC_MASTERMIND_MODE !== 'live') {
     throw new Error('Set NEXT_PUBLIC_MASTERMIND_MODE=live for the Vercel pilot.');
