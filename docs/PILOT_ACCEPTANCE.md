@@ -32,9 +32,9 @@ Run the [native smoke and sandbox procedure](PILOT.md) on that revision before r
 | AT-08 | Simulated Azure: approved version, paraphrase and material-question distinctions. | No hosted indexing, Azure evaluation, or live reuse proof. |
 | AT-09 | Local RLS and withdrawal tests; Azure access and history checks use simulated provider responses. | Repeat on hosted HTTPS with stale index entries and verify scope through all surfaces. |
 | AT-10 | Partial simulated: provider error and invalid evidence checks. | Verify real provider failures and no spurious external effects; stale connector access is later connector scope. |
-| AT-11 | No real Jira sandbox or webhook replay proof. | Confirm delivery and reconciliation interface, verify lost responses and no duplicate external updates. Inbound connector/webhook sync is a later release. |
-| AT-12 | Partial local: current text source access and ingestion API; version/availability behavior covered in integration tests. | Repeat file/version/delete journey with the hosted private ingestion and index pipeline; do not credit raw fixture inserts as upload proof. |
-| AT-13 | Not verified for authenticated pilot. | The legacy demo’s infrastructure form is not proof of real FastAPI intake, validation or Platform inbox handling. |
+| AT-11 | Jira feature branch has an outbox, reconciliation logic and provider simulations, but no real sandbox or webhook replay proof. | Repeat lost-response delivery against the authorized sandbox. Inbound connector/webhook sync is a later release. |
+| AT-12 | Partial local: scoped text, Markdown and text-based PDF ingestion and version/access tests. | The browser seed is not upload proof. Repeat file/version/delete tests against a hosted private file and index workflow. |
+| AT-13 | Infrastructure feature branch implements reviewed request persistence; no combined-main browser proof yet. | Verify validation, review/edit, one Platform receipt on retries and no provisioning. The persona demo does not qualify. |
 | AT-14 | Partial local: desktop browser panels and reload after request/reply persistence. | Complete keyboard, focus, narrow-width and device coverage. |
 | AT-15 | Not verified for authenticated pilot. | Reconcile measured live activity, latency and reuse counts to committed events and verify provider degradation labels. No demo count qualifies. |
 
