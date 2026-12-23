@@ -1,6 +1,8 @@
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
+import { runWithDemoRepository } from "../lib/repository";
+import { D1WorkspaceRepository } from "./d1-workspace-repository";
 
 export default {
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
@@ -23,6 +25,9 @@ export default {
         },
       };
     }
-    return runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    const repository = env.DB ? new D1WorkspaceRepository(env.DB) : undefined;
+    return runWithDemoRepository(repository, () =>
+      runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx)));
+
   },
 };

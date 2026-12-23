@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+__pycache__/
+.pytest_cache/
 
 # next.js
 /.next/
@@ -42,6 +44,7 @@ next-env.d.ts
 /build/*
 !/build/connector-preview-plugin.mjs
 !/build/connector-preview-worker.mjs
+!/build/d1-workspace-repository.ts
 !/build/sites-vite-plugin.LICENSE
 !/build/sites-vite-plugin.ts
 !/build/sites-worker.ts

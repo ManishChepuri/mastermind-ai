@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspaceClient } from '../lib/demo-workspace-client';
+import { validateNativePilotEnvironment } from '../lib/live-config';
+import { LiveRequestError, settleProjects, type LiveProject } from '../lib/live-client';
 
 test('demo client sends persona reads and complete commands through the workspace API', async () => {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -29,4 +31,43 @@ test('demo client preserves server errors, fallback messages, and network failur
   const offline = createDemoWorkspaceClient(async () => { throw new TypeError('offline'); });
   await assert.rejects(offline.load('alex'), TypeError);
   await assert.rejects(offline.submit('alex', 'fraud-scoring', { action: 'reset' }), TypeError);
+});
+
+test('native pilot validates its public config before bundling', () => {
+  const hosted = { VERCEL: '1', NEXT_PUBLIC_MASTERMIND_MODE: 'live',
+    NEXT_PUBLIC_SUPABASE_URL: 'https://sandbox.example', NEXT_PUBLIC_MASTERMIND_API_URL: 'https://api.example',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture' };
+  assert.doesNotThrow(() => validateNativePilotEnvironment({}));
+  assert.doesNotThrow(() => validateNativePilotEnvironment(hosted));
+  assert.throws(() => validateNativePilotEnvironment({ VERCEL: '1' }), /MODE=live/);
+  assert.throws(() => validateNativePilotEnvironment({ ...hosted, NEXT_PUBLIC_MASTERMIND_API_URL: 'https://api.example/v1' }), /API_URL/);
+  assert.throws(() => validateNativePilotEnvironment({ ...hosted, NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }), /SUPABASE_URL/);
+  const legacy = (role: string) => `header.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.signature`;
+  for (const key of ['sb_secret_fixture', legacy('service_role')]) {
+    assert.throws(() => validateNativePilotEnvironment({ ...hosted, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key }),
+      { message: 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY must be a publishable or legacy anon key.' });
+  }
+  assert.doesNotThrow(() => validateNativePilotEnvironment({ ...hosted, VERCEL: undefined,
+    NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321', NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: legacy('anon') }));
+});
+
+test('project refresh keeps the last list on transient failures and clears it on access loss', () => {
+  const project: LiveProject = { id: '00000000-0000-4000-8000-000000000001', name: 'Fraud scoring',
+    external_reference: null, visibility: 'shared', can_ingest: false };
+  const loaded = settleProjects(null, { projects: [project] });
+  assert.deepEqual(loaded, { projects: [project], error: '' });
+  const offline = settleProjects(loaded, { error: new TypeError('Failed to fetch') });
+  assert.deepEqual(offline.projects, [project]);
+  assert.notEqual(offline.error, '');
+  assert.deepEqual(settleProjects(offline, { error: new LiveRequestError(503) }).projects, [project]);
+  assert.deepEqual(settleProjects(offline, { projects: [project] }), loaded);
+  assert.deepEqual(settleProjects(offline, { projects: [] }), { projects: [], error: '' });
+  for (const status of [401, 403, 404]) {
+    const lost = settleProjects(loaded, { error: new LiveRequestError(status) });
+    assert.deepEqual(lost.projects, []);
+    assert.notEqual(lost.error, '');
+  }
+  const firstLoad = settleProjects(null, { error: new TypeError('Failed to fetch') });
+  assert.deepEqual(firstLoad.projects, []);
+  assert.notEqual(firstLoad.error, '');
 });

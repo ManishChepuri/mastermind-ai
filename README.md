@@ -2,11 +2,11 @@
 
 MasterMind helps employees on existing projects find answers across teams, request missing information, and reuse approved team responses. It also guides infrastructure requests through a reviewable form. It does not brainstorm goals, plan projects, or provision resources.
 
-This alternative interface uses a dark navigation rail, ivory canvas, Bricolage Grotesque headings, DM Sans body text, and an original red/gold CPU-chip logo. It is a fictional hackathon demonstration, not an official Mastercard product.
+The interface uses a dark navigation rail, ivory canvas, Bricolage Grotesque headings, DM Sans body text, and an original red/gold CPU-chip logo.
+It is a fictional hackathon project, not an official Mastercard product.
 
-Hosted demo: [MasterMind on Sites](https://mastermind.hello566104.chatgpt.site).
-
-The alternative lives on `codex/impeccable-redesign`; the original version remains on `main`. Publishing this branch updates the existing hosted demo URL. See [DESIGN.md](DESIGN.md) for extracted visual tokens and [.impeccable/design.json](.impeccable/design.json) for component previews.
+The [legacy Sites demo](https://mastermind.hello566104.chatgpt.site) is separate from the authenticated pilot.
+See [DESIGN.md](DESIGN.md) for visual tokens and [.impeccable/design.json](.impeccable/design.json) for component previews.
 
 ## What works today
 
@@ -19,7 +19,13 @@ The alternative lives on `codex/impeccable-redesign`; the original version remai
 - Measure questions, open requests, answer reuse, and actual demo response times.
 - Persist activity in Cloudflare D1, isolated by a browser's HTTP-only demo cookie.
 
-Retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records. There is no live RAG model, Azure connection, external document ingestion, or real Jira ticket creation. Azure and Jira classes are explicit unconfigured placeholders; adding API keys alone does not enable them.
+Demo retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records.
+The demo does not call Azure or create Jira tickets.
+The opt-in live workspace uses Supabase identity and project permissions, with FastAPI for scoped source ingestion, retrieval, and team requests.
+See [the authenticated pilot runbook](docs/PILOT.md) for the repeatable fictional-company seed, native Next production smoke and hosted prerequisites.
+The [pilot acceptance checklist](docs/PILOT_ACCEPTANCE.md) distinguishes independent local profiles, simulated providers and unverified hosted behavior.
+See [identity](docs/IDENTITY_FOUNDATION.md), [team requests](docs/TEAM_REQUESTS.md), and [retrieval and indexing](docs/LIVE_KNOWLEDGE.md) for the live API and provider contracts.
+The original D1 demo below continues to use the Worker build.
 
 ## Run locally
 
@@ -51,7 +57,8 @@ Open [the local app](http://127.0.0.1:5173/). The initial build creates the loca
 | Integrations | Async question-provider seam in `lib/providers.ts`; service contracts in `lib/adapters.ts`; explicit Azure/Jira placeholders |
 
 The client boundary retains snapshot polling, demo persona selection, cookie-scoped persistence, action errors and the existing workflow.
-It is exclusively a demo adapter: a future live client must use verified identity and must not treat these persona IDs as credentials or silently fall back to demo data.
+It is exclusively a demo adapter.
+The separate live client uses verified identity and never falls back to persona IDs or demo data.
 
 The demo uses selectable fictional personas, not employee authentication. Separate browsers receive separate workspaces; switch personas within the same browser to demonstrate cross-team collaboration. Reset creates a new demo session and retains the previous database record. Production identity, retention policies, source ACL synchronization, and enterprise tenancy remain future work.
 
@@ -70,4 +77,4 @@ Engine tests cover cited answers, gap routing, duplicate requests, idempotency, 
 
 Keep credentials server-side. `.env.example` lists planned configuration names; do not commit populated environment files or enter credentials into the demonstration UI. Deployment through Sites uses the declared D1 binding and production migration workflow; a local migration does not initialize a hosted database.
 
-The finalized redesign and mock Jira board are also published directly to `main` at the user’s request. The pre-redesign interface remains available at commit `7f76e97`.
+The pre-redesign interface remains available at commit `7f76e97`.
