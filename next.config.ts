@@ -1,7 +1,8 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next';
+import { validateNativePilotEnvironment } from './lib/live-config';
 
-const nextConfig: NextConfig = {
-  /* config options here */
-};
+validateNativePilotEnvironment(process.env);
+
+const nextConfig: NextConfig = {};
 
 export default nextConfig;

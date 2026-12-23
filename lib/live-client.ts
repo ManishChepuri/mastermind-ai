@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { isSupabasePublicKey, trustedLiveOrigin } from './live-config';
 
 const project = z.object({ id: z.string().uuid(), name: z.string(), external_reference: z.string().nullable(),
   visibility: z.enum(['private', 'shared']), can_ingest: z.boolean() });
@@ -52,26 +53,6 @@ export type LiveSource = z.infer<typeof source>;
 export type LiveKnowledgeSource = z.infer<typeof knowledgeSource>;
 export type LiveAnswer = z.infer<typeof answer>;
 
-function trustedOrigin(value: string) {
-  const url = new URL(value);
-  const loopback = url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === '[::1]');
-  if (!(url.protocol === 'https:' || loopback) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-    throw new Error('Invalid service origin');
-  }
-  return url.origin;
-}
-
-function isPublicKey(key: string) {
-  if (key.startsWith('sb_publishable_')) return true;
-  const segments = key.split('.');
-  if (segments.length !== 3) return false;
-  try {
-    return JSON.parse(atob(segments[1].replaceAll('-', '+').replaceAll('_', '/'))).role === 'anon';
-  } catch {
-    return false;
-  }
-}
-
 export class LiveRequestError extends Error {
   constructor(readonly status: number, readonly code?: string) {
     super('Live workspace request failed');
@@ -103,10 +84,10 @@ export function describeLiveError(error: unknown) {
 }
 
 export function createLiveClient() {
-  const supabaseOrigin = trustedOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
-  const apiOrigin = trustedOrigin(process.env.NEXT_PUBLIC_MASTERMIND_API_URL ?? '');
+  const supabaseOrigin = trustedLiveOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
+  const apiOrigin = trustedLiveOrigin(process.env.NEXT_PUBLIC_MASTERMIND_API_URL ?? '');
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '';
-  if (!isPublicKey(key)) throw new Error('Invalid public sign-in key');
+  if (!isSupabasePublicKey(key)) throw new Error('Invalid public sign-in key');
   const auth = createClient(supabaseOrigin, key, {
     auth: { detectSessionInUrl: false, storageKey: `mastermind-live:${supabaseOrigin}` },
     global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error', cache: 'no-store' }) },
