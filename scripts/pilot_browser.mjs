@@ -1,0 +1,119 @@
+/* global page */
+// Run through chrome-devtools-axi via pilot_smoke.py, which appends a stage call.
+async function waitFor(expression, label) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await page.eval(expression)) return;
+    await page.wait(150);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+const text = (selector, value) =>
+  `() => [...document.querySelectorAll(${JSON.stringify(selector)})].some(el => el.innerText.trim() === ${JSON.stringify(value)})`;
+const includes = (selector, value) =>
+  `() => [...document.querySelectorAll(${JSON.stringify(selector)})].some(el => el.innerText.includes(${JSON.stringify(value)}))`;
+
+async function button(label, scope = 'body') {
+  const match = ` [...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find(el => !el.disabled && el.innerText.trim() === ${JSON.stringify(label)})`;
+  await waitFor(`() => Boolean(${match})`, `enabled button: ${label}`);
+  // Resolve text again at click time rather than keeping a potentially stale snapshot reference.
+  await page.eval(`() => { const element = ${match}; if (!element) throw new Error('Button changed'); element.click(); }`);
+}
+
+async function signIn(origin, login) {
+  const result = await page.open(origin);
+  if (result.status !== 200) throw new Error('Native Next page did not load');
+  await waitFor(text('h1', 'Sign in to your workspace'), 'fresh sign-in screen');
+  await page.fill('#live-email', login.email);
+  await page.fill('#live-password', login.password);
+  await page.click('.live-sign-in button[type="submit"]');
+  await waitFor(text('button', 'Sign out'), 'successful sign-in');
+}
+
+async function project(name) {
+  await button(name, 'nav[aria-label="Projects"]');
+  await waitFor(text('h1', name), 'selected project');
+}
+
+async function ask(question) {
+  await page.fill('#live-question', question);
+  await button('Ask question');
+  await waitFor(text('article h3', question), 'saved question receipt');
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- pilot_smoke.py appends the call.
+async function journey(stage, data) {
+  const { origin, login, shared, privateDraft, unrelated, citation, passage, answerable, gap, reply } = data;
+  switch (stage) {
+    case 'alex':
+      await signIn(origin, login);
+      await waitFor(text('nav button', privateDraft), 'creator-only draft');
+      await project(shared);
+      await ask(answerable);
+      await button(citation);
+      await waitFor(text('blockquote mark', passage), 'exact highlighted source passage');
+      await button('Close source');
+      await button('Project requests');
+      await waitFor(text('main p', 'No team requests for this project yet.'), 'no handoff after cited answer');
+      await button('Questions');
+      await ask(gap);
+      await waitFor(text('article h4', 'No matching evidence'), 'document evidence gap');
+      await button('Send to a team');
+      await waitFor(text('.live-handoff strong', 'Security Architecture'), 'verified destination');
+      await button('Send team request');
+      await waitFor(text('main h2', gap), 'saved handoff');
+      await waitFor(text('dd', 'Not connected'), 'truthful Jira status');
+      return;
+    case 'jordan':
+      await signIn(origin, login);
+      await waitFor(text('h1', 'No projects available'), 'no originating project grant for receiver');
+      await button('Team inbox');
+      await waitFor(text('.live-request-row strong', gap), 'incoming request in receiver inbox');
+      await page.click('.live-request-list .live-request-row');
+      await button('Mark in review');
+      await waitFor(text('.tag', 'In review'), 'review committed');
+      await page.fill('#workflow-reply', reply);
+      await button('Send reply');
+      await waitFor(text('.live-reply-body', reply), 'reply committed');
+      return;
+    case 'alex-reload':
+      await page.open(origin);
+      await project(shared);
+      await waitFor(text('article h3', answerable), 'cited question persisted after reload');
+      await button('Open request and latest reply');
+      await waitFor(text('.live-reply-body', reply), 'unapproved reply readable after reload');
+      await waitFor(includes('.tag', 'Not approved'), 'separate approval state');
+      return;
+    case 'jordan-approve':
+      await button('Approve version 1');
+      await waitFor(text('.tag', 'Approved for reuse'), 'version-specific approval');
+      return;
+    case 'priya':
+      await signIn(origin, login);
+      await project(shared);
+      assert(!await page.eval(text('nav button', privateDraft)), 'teammate can see creator-only draft');
+      await waitFor(text('main p', 'Questions you ask in this project will appear here.'), 'teammate history privacy');
+      await button('Project requests');
+      await waitFor(text('.live-request-row strong', gap), 'teammate sees authorized request');
+      return;
+    case 'outsider':
+      await signIn(origin, login);
+      await project(unrelated);
+      assert(!await page.eval(text('nav button', shared)), 'unrelated account can see Fraud project');
+      await button('Team inbox');
+      await button('Answered');
+      await waitFor(includes('main p', 'Requests you can access will move here'), 'no unrelated answered requests');
+      await button('Sign out');
+      await waitFor(text('h1', 'Sign in to your workspace'), 'signed-out state');
+      await page.open(origin);
+      await waitFor(text('h1', 'Sign in to your workspace'), 'signed-out state survived reload');
+      return;
+    default:
+      throw new Error('Unknown journey stage');
+  }
+}

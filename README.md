@@ -22,7 +22,10 @@ The alternative lives on `codex/impeccable-redesign`; the original version remai
 Demo retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records.
 The demo does not call Azure or create Jira tickets.
 The opt-in live workspace uses Supabase identity and project permissions, plus FastAPI for text ingestion, local retrieval, and team requests.
-See [the live workspace setup](docs/IDENTITY_FOUNDATION.md), [team request workflow](docs/TEAM_REQUESTS.md), and [pilot retrieval and indexing](docs/LIVE_KNOWLEDGE.md) for configuration and test boundaries.
+See [the authenticated pilot runbook](docs/PILOT.md) for the repeatable fictional-company seed, native Next production smoke and hosted prerequisites.
+The [pilot acceptance checklist](docs/PILOT_ACCEPTANCE.md) distinguishes independent local profiles, simulated providers and unverified hosted behavior.
+See [identity](docs/IDENTITY_FOUNDATION.md), [team requests](docs/TEAM_REQUESTS.md), and [retrieval and indexing](docs/LIVE_KNOWLEDGE.md) for the live API and provider contracts.
+The original D1 demo below continues to use the Worker build.
 
 ## Run locally
 
