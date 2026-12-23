@@ -2,6 +2,7 @@
 
 Requests, replies, and version-specific approvals are stored in Supabase and served by FastAPI.
 See `docs/LIVE_KNOWLEDGE.md` for approved-answer retrieval and indexing.
+For the separate Jira delivery worker, Platform intake, and project activity, see `docs/JIRA_PILOT.md`.
 The default demo is unchanged.
 
 ## Configure a fictional local workspace
@@ -55,7 +56,7 @@ In Azure mode, current approval is queued for indexing and its status appears ne
   Only the currently approved version is eligible for retrieval, and only in its original project and recorded audience.
 - The same gap receipt and handoff payload can be replayed safely.
   Equivalent pending handoffs for the same requester and route link to one request; different senders do not get silently merged.
-  Amendments, approved versions, and review actions are not external notifications or external writes.
+  Amendments, approved versions, and review actions do not write to Jira.
 
 ## API
 

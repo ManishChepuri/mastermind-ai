@@ -2,9 +2,10 @@
 
 The existing demo is still the default.
 Live mode uses the same React project picker with real Supabase sessions and the FastAPI project API.
-It does not implement project creation, sharing commands, or Jira.
+Project creation and sharing still require trusted setup.
 For the authenticated inbox and versioned replies, see `docs/TEAM_REQUESTS.md`.
 For pilot ingestion, Azure configuration, and approved reuse, see `docs/LIVE_KNOWLEDGE.md`.
+For Jira and Platform intake, see `docs/JIRA_PILOT.md`.
 Demo personas and cookies cannot grant live access.
 Supabase Auth validates each access token through its `/auth/v1/user` endpoint; the API then forwards the same token to PostgREST so its RLS policies enforce current membership.
 The API never accepts a user ID or role as an authorization input and does not use the service-role key.

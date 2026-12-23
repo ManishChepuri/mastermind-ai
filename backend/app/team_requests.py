@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .live_knowledge import index_profile
@@ -30,6 +30,29 @@ class RequestOptions(BaseModel):
     links: list[QuestionLink]
 
 
+Purpose = Annotated[str, StringConstraints(min_length=1, max_length=2000, pattern=r"^[^\x00]+$")]
+JiraMode = Literal["sandbox", "synthetic"]
+RequestKind = Literal["question", "infrastructure"]
+
+
+class InfrastructureFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    purpose: Purpose
+    environment: Literal["development", "test", "staging", "production"]
+    os: Literal["Ubuntu Linux", "Windows Server"]
+    cpu: Annotated[int, Field(strict=True, ge=1, le=128)]
+    memory: Annotated[int, Field(strict=True, ge=1, le=1024)]
+    storage: Annotated[int, Field(strict=True, ge=1, le=100000)]
+    network: Literal["Development isolated", "Production private", "Restricted - needs review"]
+    classification: Literal["public", "internal", "confidential", "restricted"]
+
+
+class InfrastructureIntake(InfrastructureFields):
+    project_id: UUID
+    route_id: UUID
+
+
 class RequestSummary(BaseModel):
     id: UUID
     question: str
@@ -41,7 +64,16 @@ class RequestSummary(BaseModel):
     status: Literal["open", "in_review", "answered"]
     incoming: bool
     outgoing: bool
-    jira_status: Literal["not_connected"]
+    kind: RequestKind
+    jira_status: Literal["not_connected", "queued", "reconciling", "delivered", "failed", "needs_attention"]
+    jira_mode: JiraMode | None
+    jira_key: str | None
+    jira_url: str | None
+    jira_issue_status: Literal["open", "in_progress", "done", "unknown"] | None
+    jira_checked_at: datetime | None
+    jira_problem: Literal["destination_changed", "mapping_unverified", "provider_rejected", "rate_limited",
+                          "provider_unavailable", "create_uncertain", "issue_not_found", "multiple_matches"] | None
+    can_retry_jira: bool
 
 
 class Approval(BaseModel):
@@ -64,6 +96,7 @@ class ReplyVersion(BaseModel):
 
 
 class TeamRequest(RequestSummary):
+    infrastructure: InfrastructureFields | None
     can_approve: bool
     replies: list[ReplyVersion]
 
@@ -71,6 +104,30 @@ class TeamRequest(RequestSummary):
 class RequestPage(BaseModel):
     requests: list[RequestSummary]
     next_before: UUID | None
+
+
+class RequestActivity(BaseModel):
+    id: str
+    request_id: UUID
+    kind: Literal["infrastructure_submitted", "question_handed_off", "review_started", "reply_sent", "reply_revised",
+                  "reply_approved", "approval_withdrawn", "jira_queued", "jira_delivered", "jira_status_updated",
+                  "jira_failed", "jira_reconciling", "jira_needs_attention", "jira_retry_requested"]
+    occurred_at: datetime
+    jira_mode: JiraMode | None
+
+
+class JiraConnection(BaseModel):
+    id: UUID
+    kind: RequestKind
+    mode: JiraMode
+    team: str
+    status: Literal["unverified", "verified", "degraded"]
+    checked_at: datetime | None
+
+
+class ProjectActivity(BaseModel):
+    activity: list[RequestActivity]
+    connections: list[JiraConnection]
 
 
 class Command(BaseModel):
@@ -124,6 +181,9 @@ ERRORS = {
     "unchanged": (409, "Edit the reply before saving a new version."),
     "approval_missing": (409, "This reply version does not have an approval to withdraw."),
     "approval_withdrawn": (409, "A withdrawn version cannot be approved again."),
+    "idempotency_conflict": (409, "This key was already used for a different infrastructure request."),
+    "jira_not_mapped": (409, "This request has no Jira destination."),
+    "jira_destination_changed": (409, "The saved Jira destination is no longer eligible. No issue was created by this retry."),
 }
 
 
@@ -149,6 +209,34 @@ async def options(project_id: UUID, request: Request):
     async with verified_session(request) as session:
         await require_project(session, project_id)
         return await session.rpc("team_request_options", p_project=str(project_id))
+
+
+@router.get("/projects/{project_id}/infrastructure-options", response_model=list[Route])
+async def infrastructure_options(project_id: UUID, request: Request):
+    async with verified_session(request) as session:
+        await require_project(session, project_id)
+        return await session.rpc("infrastructure_options", p_project=str(project_id))
+
+
+@router.post("/infrastructure", response_model=TeamRequest, status_code=201)
+async def submit_infrastructure(body: InfrastructureIntake, request: Request,
+                                idempotency_key: Annotated[UUID | None, Header()] = None):
+    async with verified_session(request) as session:
+        await require_project(session, body.project_id)
+        if idempotency_key is None:
+            raise ServiceError(422, "missing_idempotency_key", "Provide an Idempotency-Key for the infrastructure request.")
+        fields = body.model_dump(mode="json")
+        fields["project"] = fields.pop("project_id")
+        fields["route"] = fields.pop("route_id")
+        return command_result(await session.rpc("submit_infrastructure", p_key=str(idempotency_key),
+                                                **{f"p_{key}": value for key, value in fields.items()}))
+
+
+@router.get("/projects/{project_id}/request-activity", response_model=ProjectActivity)
+async def request_activity(project_id: UUID, request: Request):
+    async with verified_session(request) as session:
+        await require_project(session, project_id)
+        return await session.rpc("project_request_activity", p_project=str(project_id))
 
 
 @router.get("/projects/{project_id}/requests", response_model=RequestPage)
@@ -191,9 +279,21 @@ async def send_handoff(body: Handoff, request: Request):
                                                 p_route=str(body.route_id), p_shared_question=body.shared_question))
 
 
+@router.post("/requests/{request_id}/retry-jira", response_model=TeamRequest)
+async def retry_jira(request_id: UUID, request: Request):
+    async with verified_session(request) as session:
+        return command_result(await session.rpc("retry_jira_delivery", p_request=str(request_id)))
+
+
 @router.post("/requests/{request_id}", response_model=TeamRequest)
 async def update_request(request_id: UUID, body: Update, request: Request):
     async with verified_session(request) as session:
+        if body.action in ("approve", "withdraw"):
+            existing = await session.rpc("get_team_request", p_request=str(request_id))
+            if existing is None:
+                raise not_found()
+            if existing["kind"] == "infrastructure":
+                raise ServiceError(403, "forbidden", "Infrastructure replies cannot be approved for reuse.")
         detail = command_result(await session.rpc("update_team_request", p_request=str(request_id), p_action=body.action,
                                                   p_version=getattr(body, "version", None), p_body=getattr(body, "body", None)))
         return await with_index_status(session, detail)

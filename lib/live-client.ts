@@ -27,17 +27,48 @@ const id = z.string().uuid();
 const timestamp = z.string().datetime({ offset: true });
 const route = z.object({ id, sending_team: z.string(), receiving_team: z.string(), shared_context: z.string() });
 const requestOptions = z.object({ routes: z.array(route), links: z.array(z.object({ question_id: id, request_id: id })) });
+export const infrastructureChoices = {
+  environment: ['development', 'test', 'staging', 'production'],
+  os: ['Ubuntu Linux', 'Windows Server'],
+  network: ['Development isolated', 'Production private', 'Restricted - needs review'],
+  classification: ['public', 'internal', 'confidential', 'restricted'],
+} as const;
+export const infrastructureLimits = { cpu: 128, memory: 1024, storage: 100000 } as const;
+const infrastructure = z.object({ purpose: z.string().trim().min(1).max(2000), environment: z.enum(infrastructureChoices.environment),
+  os: z.enum(infrastructureChoices.os), cpu: z.number().int().min(1).max(infrastructureLimits.cpu),
+  memory: z.number().int().min(1).max(infrastructureLimits.memory), storage: z.number().int().min(1).max(infrastructureLimits.storage),
+  network: z.enum(infrastructureChoices.network), classification: z.enum(infrastructureChoices.classification) });
+const requestKind = z.enum(['question', 'infrastructure']);
+const jiraMode = z.enum(['sandbox', 'synthetic']);
+const jiraUrl = z.string().regex(/^https:\/\/[a-z0-9-]+\.atlassian\.net\/browse\/[A-Z][A-Z0-9]{1,19}-[1-9][0-9]{0,19}$/);
 const requestSummary = z.object({ id, question: z.string(), shared_context: z.string(), sending_team: z.string(),
-  receiving_team: z.string(), created_at: timestamp, reviewed_at: timestamp.nullable(),
-  status: z.enum(['open', 'in_review', 'answered']), jira_status: z.literal('not_connected'), incoming: z.boolean(), outgoing: z.boolean() });
+  receiving_team: z.string(), created_at: timestamp, reviewed_at: timestamp.nullable(), kind: requestKind,
+  status: z.enum(['open', 'in_review', 'answered']), incoming: z.boolean(), outgoing: z.boolean(),
+  jira_status: z.enum(['not_connected', 'queued', 'reconciling', 'delivered', 'failed', 'needs_attention']),
+  jira_mode: jiraMode.nullable(), jira_key: z.string().nullable(), jira_url: jiraUrl.nullable(), jira_checked_at: timestamp.nullable(),
+  jira_issue_status: z.enum(['open', 'in_progress', 'done', 'unknown']).nullable(), can_retry_jira: z.boolean(),
+  jira_problem: z.enum(['destination_changed', 'mapping_unverified', 'provider_rejected', 'rate_limited', 'provider_unavailable',
+    'create_uncertain', 'issue_not_found', 'multiple_matches']).nullable(),
+});
 const replyVersion = z.object({ version: z.number().int().positive(), body: z.string(), created_at: timestamp,
   approval_status: z.enum(['unapproved', 'approved', 'superseded', 'withdrawn']),
   index_status: z.union([indexStatus, z.literal('unavailable')]).nullable(),
   approval: z.object({ approved_at: timestamp, withdrawn_at: timestamp.nullable(), sending_team: z.string(),
     receiving_team: z.string(), scope: z.literal('original_project') }).nullable() });
-const requestDetail = requestSummary.extend({ can_approve: z.boolean(), replies: z.array(replyVersion) });
+const requestDetail = requestSummary.extend({ infrastructure: infrastructure.nullable(), can_approve: z.boolean(), replies: z.array(replyVersion) });
 const requestPage = z.object({ requests: z.array(requestSummary), next_before: id.nullable() });
+const projectActivity = z.object({
+  activity: z.array(z.object({ id: z.string(), request_id: id, occurred_at: timestamp, jira_mode: jiraMode.nullable(),
+    kind: z.enum(['infrastructure_submitted', 'question_handed_off', 'review_started', 'reply_sent', 'reply_revised', 'reply_approved',
+      'approval_withdrawn', 'jira_queued', 'jira_delivered', 'jira_status_updated', 'jira_failed', 'jira_reconciling', 'jira_needs_attention', 'jira_retry_requested']) })),
+  connections: z.array(z.object({ id, kind: requestKind, team: z.string(), mode: jiraMode, checked_at: timestamp.nullable(),
+    status: z.enum(['unverified', 'verified', 'degraded']) })),
+});
 
+export type LiveRoute = z.infer<typeof route>;
+export type LiveInfrastructure = z.infer<typeof infrastructure>;
+export type LiveProjectActivity = z.infer<typeof projectActivity>;
+export const parseInfrastructure = (input: unknown) => infrastructure.safeParse(input);
 export type LiveRequestOptions = z.infer<typeof requestOptions>;
 export type LiveRequestSummary = z.infer<typeof requestSummary>;
 export type LiveTeamRequest = z.infer<typeof requestDetail>;
@@ -73,6 +104,8 @@ export function describeLiveError(error: unknown) {
     if (error.code === 'pdf_too_large' || error.code === 'source_too_large') return 'Choose a PDF under 256 KiB with up to 12 pages and 8,000 extracted characters.';
     if (error.code === 'invalid_pdf' || error.code === 'pdf_invalid') return 'Choose a readable, text-based PDF.';
     if (error.code === 'sensitive_text') return 'Remove possible credentials or sensitive numbers before sharing.';
+    if (error.code === 'jira_not_mapped') return 'This request has no Jira destination.';
+    if (error.code === 'jira_destination_changed') return 'The saved Jira destination is no longer eligible. Ask a workspace operator to check the mapping.';
     if (error.code === 'handoff_conflict') return 'This question already has a handoff. Refresh your history to open it.';
     if (error.code === 'reply_conflict') return 'This request changed. Check the latest reply before trying again.';
     if (error.code === 'unchanged') return 'Edit the reply before saving a new version.';
@@ -122,6 +155,18 @@ export function createLiveClient() {
     },
     async requestOptions(projectId: string, token: string, signal: AbortSignal) {
       return requestOptions.parse(await request(`/v1/projects/${encodeURIComponent(projectId)}/request-options`, token, signal));
+    },
+    async infrastructureOptions(projectId: string, token: string, signal: AbortSignal) {
+      return z.array(route).parse(await request(`/v1/projects/${encodeURIComponent(projectId)}/infrastructure-options`, token, signal));
+    },
+    async submitInfrastructure(projectId: string, routeId: string, payload: LiveInfrastructure, key: string, token: string, signal: AbortSignal) {
+      return requestDetail.parse(await request('/v1/infrastructure', token, signal, { ...payload, project_id: projectId, route_id: routeId }, key));
+    },
+    async projectActivity(projectId: string, token: string, signal: AbortSignal) {
+      return projectActivity.parse(await request(`/v1/projects/${encodeURIComponent(projectId)}/request-activity`, token, signal));
+    },
+    async retryJira(requestId: string, token: string, signal: AbortSignal) {
+      return requestDetail.parse(await request(`/v1/requests/${encodeURIComponent(requestId)}/retry-jira`, token, signal, {}));
     },
     async teamRequests(scope: { projectId: string } | { tab: LiveRequestTab }, before: string | null, token: string, signal: AbortSignal) {
       const params = new URLSearchParams('tab' in scope ? { tab: scope.tab } : {});

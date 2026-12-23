@@ -7,6 +7,8 @@ import {
   type LiveRequestAction, type LiveRequestOptions, type LiveRequestPage, type LiveRequestSummary,
   type LiveRequestTab, type LiveTeamRequest,
 } from '@/lib/live-client';
+import { InfrastructureFacts } from './LiveInfrastructure';
+import { JiraDelivery, JiraSummary } from './LiveJira';
 import { indexLabels } from './LiveKnowledge';
 
 type LiveContext = { client: LiveClient; token: string };
@@ -135,8 +137,9 @@ function RequestPage({ client, token, revision, onRefresh, projectId, tab, onOpe
       {visible.data.requests.map(request => <li key={request.id}>
         <button type="button" className="live-request-row" onClick={() => onOpen(request.id)}>
           <span className="live-request-row-copy"><strong>{request.question}</strong>
-            <span className="live-request-meta">{request.shared_context} · {request.sending_team} to {request.receiving_team}</span>
+            <span className="live-request-meta">{request.kind === 'infrastructure' && 'Infrastructure · '}{request.shared_context} · {request.sending_team} to {request.receiving_team}</span>
             <span className="live-request-meta"><DateTime value={request.created_at} /></span>
+            <JiraSummary request={request} />
           </span>
           <RequestStatus status={request.status} /><ChevronRight size={17} className="live-request-chevron" aria-hidden="true" />
         </button>
@@ -184,12 +187,12 @@ export function LiveProjectRequests({ name, ...props }: RefreshContext & { proje
 
 const approvalLabels = { unapproved: 'Not approved for reuse', approved: 'Approved for reuse', superseded: 'Superseded', withdrawn: 'Approval withdrawn' };
 
-function ReplyReading({ reply }: { reply: LiveReplyVersion }) {
+function ReplyReading({ reply, reusable }: { reply: LiveReplyVersion; reusable: boolean }) {
   return <>
     <div className="live-reply-meta">
       <DateTime value={reply.created_at} />
-      <span className={`tag ${reply.approval_status === 'approved' ? 'success' : 'neutral'}`}>{approvalLabels[reply.approval_status]}</span>
-      {reply.index_status && <span className="live-request-meta">{indexLabels[reply.index_status]}</span>}
+      {reusable && <span className={`tag ${reply.approval_status === 'approved' ? 'success' : 'neutral'}`}>{approvalLabels[reply.approval_status]}</span>}
+      {reusable && reply.index_status && <span className="live-request-meta">{indexLabels[reply.index_status]}</span>}
     </div>
     {reply.approval && <p className="live-request-meta">
       Recorded <DateTime value={reply.approval.approved_at} /> for {reply.approval.sending_team} and {reply.approval.receiving_team} in the original project.
@@ -206,6 +209,7 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const [jiraFeedback, setJiraFeedback] = useState(false);
   const [body, setBody] = useState('');
   const [editVersion, setEditVersion] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -228,7 +232,7 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
     return () => controller.abort();
   }, [client, token, id, revision]);
 
-  async function mutate(action: LiveRequestAction) {
+  async function mutate(action: LiveRequestAction | { action: 'retry_jira' }) {
     if (command.current) return;
     read.current?.abort();
     const controller = new AbortController();
@@ -236,14 +240,17 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
     setBusy(true);
     setActionError('');
     setNotice('');
+    setJiraFeedback(action.action === 'retry_jira');
     try {
-      const saved = await client.updateTeamRequest(id, action, token, controller.signal);
+      const saved = action.action === 'retry_jira' ? await client.retryJira(id, token, controller.signal) :
+        await client.updateTeamRequest(id, action, token, controller.signal);
       if (controller.signal.aborted) return;
       setData(saved);
       setLoadError('');
       if (action.action === 'reply' || action.action === 'revise') { setBody(''); setEditVersion(null); }
       setNotice({ review: 'Request marked in review.', reply: 'Reply sent.', revise: 'Reply revision sent. It needs its own approval.',
-        approve: 'Approval recorded for this version.', withdraw: 'Approval withdrawn for this version.' }[action.action]);
+        approve: 'Approval recorded for this version.', withdraw: 'Approval withdrawn for this version.',
+        retry_jira: 'Jira follow-up queued. The internal request is unchanged.' }[action.action]);
     } catch (failure) {
       if (controller.signal.aborted) return;
       setActionError(describeLiveError(failure));
@@ -266,7 +273,8 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
       <RefreshButton onRefresh={onRefresh} />
     </div>
     <div className="page-heading live-request-heading">
-      <h1 id="live-request-title" tabIndex={-1} ref={detailTitle}>Team request</h1>{data && <RequestStatus status={data.status} />}
+      <h1 id="live-request-title" tabIndex={-1} ref={detailTitle}>{data?.kind === 'infrastructure' ? 'Infrastructure request' : 'Team request'}</h1>
+      {data && <RequestStatus status={data.status} />}
     </div>
     {loadError ? <p className="live-error" role="alert">{loadError}</p> : !data ? <p className="quiet-note" role="status">Loading request…</p> : <>
       <article className="panel live-request-sheet" aria-label="Handoff details">
@@ -278,16 +286,19 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
           <div><dt>Sent</dt><dd><DateTime value={data.created_at} /></dd></div>
           {data.reviewed_at && <div><dt>Reviewed</dt><dd><DateTime value={data.reviewed_at} /></dd></div>}
           <div><dt>Request ID</dt><dd>{data.id}</dd></div>
-          <div><dt>Jira</dt><dd>Not connected</dd></div>
         </dl>
+        {data.infrastructure && <InfrastructureFacts fields={data.infrastructure} />}
+        <JiraDelivery request={data} busy={busy} onRetry={() => void mutate({ action: 'retry_jira' })} />
+        {jiraFeedback && notice && <p className="live-workflow-notice" role="status">{notice}</p>}
+        {jiraFeedback && actionError && <p className="live-error" role="alert">{actionError}</p>}
       </article>
       <section className="live-replies" aria-labelledby="live-reply-title">
         <div className="live-history-heading"><h2 id="live-reply-title">{latest ? `Latest reply · v${latest.version}` : 'Reply'}</h2></div>
-        {latest ? <div className="panel live-request-sheet"><ReplyReading reply={latest} /></div> :
+        {latest ? <div className="panel live-request-sheet"><ReplyReading reply={latest} reusable={data.kind === 'question'} /></div> :
           <p className="quiet-note">{data.incoming ? 'The requesting team can read your reply as soon as you send it.' :
             `Waiting for ${data.receiving_team} to reply.`}</p>}
-        {notice && <p className="live-workflow-notice" role="status">{notice}</p>}
-        {actionError && <p className="live-error" role="alert">{actionError}</p>}
+        {!jiraFeedback && notice && <p className="live-workflow-notice" role="status">{notice}</p>}
+        {!jiraFeedback && actionError && <p className="live-error" role="alert">{actionError}</p>}
         {data.incoming && data.status === 'open' && <div className="live-request-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={() => void mutate({ action: 'review' })}>Mark in review</button>
         </div>}
@@ -315,7 +326,7 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
         {latest && data.can_approve && <section className="live-approval" aria-labelledby="live-approval-title">
           <h3 id="live-approval-title">Reuse approval</h3>
           <p>Approval applies only to version {latest.version} for {data.sending_team} and {data.receiving_team} in this project context.
-            It does not publish the reply to search.</p>
+            Reuse through search depends on indexing this version.</p>
           {latest.approval_status === 'unapproved' && <button type="button" className="button primary" disabled={busy || canEdit}
             onClick={() => void mutate({ action: 'approve', version: latest.version })}>Approve version {latest.version}</button>}
           {latest.approval_status === 'approved' && <button type="button" className="button secondary" disabled={busy || canEdit}
@@ -324,7 +335,7 @@ export function LiveRequestDetail({ client, token, revision, onRefresh, id, back
         {data.replies.length > 1 && <details className="live-reply-archive">
           <summary>Earlier versions ({data.replies.length - 1})</summary>
           {data.replies.slice(1).map(reply => <article key={reply.version} className="live-archived-reply">
-            <h3>Version {reply.version}</h3><ReplyReading reply={reply} />
+            <h3>Version {reply.version}</h3><ReplyReading reply={reply} reusable={data.kind === 'question'} />
           </article>)}
         </details>}
       </section>

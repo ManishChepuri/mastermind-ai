@@ -7,6 +7,8 @@ import {
   createLiveClient, describeLiveError, LiveRequestError, openCitedPassage,
   type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject, type LiveRequestOptions, type LiveRequestTab,
 } from '@/lib/live-client';
+import LiveInfrastructure from './LiveInfrastructure';
+import { LiveProjectActivityView } from './LiveJira';
 import LiveKnowledge, { sourceKinds } from './LiveKnowledge';
 import { LiveHandoff, LiveInbox, LiveProjectRequests, LiveRequestDetail } from './LiveTeamRequests';
 import ProjectPicker from './ProjectPicker';
@@ -286,17 +288,33 @@ function Questions({ client, token, project, revision, onAccessChanged, onOpenRe
   </>;
 }
 
+function requestFromLocation() {
+  if (typeof window === 'undefined') return null;
+  const request = new URLSearchParams(window.location.search).get('request');
+  return request && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(request) ? request : null;
+}
+
+function setRequestLocation(id: string | null) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set('request', id);
+  else url.searchParams.delete('request');
+  if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+}
+
 function SignedIn({ client, session, brand, signOut }: BrandProps & { client: LiveClient; session: Session; signOut: () => void }) {
   const { state, refresh, revision } = useLiveProjects(client, session.access_token);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [screen, setScreen] = useState<'questions' | 'requests' | 'knowledge' | 'inbox'>('questions');
+  const [screen, setScreen] = useState<'questions' | 'requests' | 'knowledge' | 'inbox' | 'infrastructure' | 'activity'>(
+    () => requestFromLocation() ? 'inbox' : 'questions');
   const [inboxTab, setInboxTab] = useState<LiveRequestTab>('incoming');
-  const [requestId, setRequestId] = useState<string | null>(null);
+  const [requestId, setRequestId] = useState(requestFromLocation);
   const selected = state?.projects.find(project => project.id === selectedId);
   const shared = { client, token: session.access_token, revision, onRefresh: refresh };
-  const backLabel = screen === 'inbox' ? 'Back to team inbox' : screen === 'requests' ? 'Back to project requests' : 'Back to questions';
-  const changeScreen = (next: typeof screen) => { setRequestId(null); setScreen(next); };
-  const openRequest = (id: string) => { setRequestId(id); window.scrollTo({ top: 0, behavior: 'instant' }); };
+  const backLabel = { inbox: 'Back to team inbox', requests: 'Back to project requests', questions: 'Back to questions',
+    knowledge: 'Back to knowledge', infrastructure: 'Back to infrastructure receipt', activity: 'Back to activity' }[screen];
+  const changeScreen = (next: typeof screen) => { setRequestLocation(null); setRequestId(null); setScreen(next); };
+  const openRequest = (id: string) => { setRequestLocation(id); setRequestId(id); window.scrollTo({ top: 0, behavior: 'instant' }); };
+  const openInfrastructureRequest = (id: string) => { setScreen('requests'); openRequest(id); };
   return <div className="app-shell live-shell">
     <aside className="sidebar live-sidebar">
       <Brand brand={brand} />
@@ -322,7 +340,7 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
         <button type="button" className="button secondary" onClick={signOut}>Sign out</button>
       </header>
       <div className="page-content live-content">
-        {requestId ? <LiveRequestDetail key={requestId} {...shared} id={requestId} backLabel={backLabel} onBack={() => setRequestId(null)} /> :
+        {requestId ? <LiveRequestDetail key={requestId} {...shared} id={requestId} backLabel={backLabel} onBack={() => changeScreen(screen)} /> :
           screen === 'inbox' ? <LiveInbox {...shared} tab={inboxTab} onTabChange={setInboxTab} onOpen={openRequest} /> :
           !state ? <p role="status">Loading your projects…</p> : state.error ?
           <div className="panel live-empty"><h1>Projects could not load</h1><p role="alert">{state.error}</p>
@@ -330,12 +348,19 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
           <div className="live-request-tabs live-project-tabs" role="group" aria-label="Project view">
             <button type="button" aria-pressed={screen === 'questions'} onClick={() => changeScreen('questions')}>Questions</button>
             <button type="button" aria-pressed={screen === 'knowledge'} onClick={() => changeScreen('knowledge')}>Knowledge</button>
-            {selected.visibility === 'shared' && <button type="button" aria-pressed={screen === 'requests'}
-              onClick={() => changeScreen('requests')}>Project requests</button>}
+            {selected.visibility === 'shared' && <>
+              <button type="button" aria-pressed={screen === 'requests'} onClick={() => changeScreen('requests')}>Project requests</button>
+              <button type="button" aria-pressed={screen === 'infrastructure'} onClick={() => changeScreen('infrastructure')}>Infrastructure request</button>
+              <button type="button" aria-pressed={screen === 'activity'} onClick={() => changeScreen('activity')}>Activity</button>
+            </>}
           </div>
           {screen === 'requests' && selected.visibility === 'shared' ?
             <LiveProjectRequests key={selected.id} {...shared} projectId={selected.id} name={selected.name} onOpen={openRequest} /> :
-            screen === 'knowledge' ? <LiveKnowledge key={selected.id} {...shared} project={selected} /> :
+          screen === 'knowledge' ? <LiveKnowledge key={selected.id} {...shared} project={selected} /> :
+          screen === 'infrastructure' && selected.visibility === 'shared' ?
+            <LiveInfrastructure key={selected.id} {...shared} projectId={selected.id} name={selected.name} onOpen={openInfrastructureRequest} /> :
+          screen === 'activity' && selected.visibility === 'shared' ?
+            <LiveProjectActivityView key={selected.id} {...shared} projectId={selected.id} name={selected.name} onOpen={openRequest} /> :
             <Questions key={selected.id} client={client} token={session.access_token} project={selected} revision={revision}
               onAccessChanged={refresh} onOpenRequest={openRequest} />}
           </> : <section className="panel live-empty">
@@ -349,10 +374,18 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
   </div>;
 }
 
+let browserClient: LiveClient | undefined;
+
+function workspaceClient() {
+  try {
+    return typeof window === 'undefined' ? createLiveClient() : (browserClient ??= createLiveClient());
+  } catch {
+    return null;
+  }
+}
+
 export default function LiveWorkspace({ brand }: BrandProps) {
-  const [client] = useState(() => {
-    try { return createLiveClient(); } catch { return null; }
-  });
+  const [client] = useState(workspaceClient);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
