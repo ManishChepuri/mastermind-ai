@@ -26,7 +26,7 @@ export function topicOf(q:string):string {
 // Semantic equivalence belongs in a future verified retrieval adapter.
 const sameQuestion=(left:string,right:string)=>normalized(left)===normalized(right);
 const actionSchema=z.object({
- action:z.enum(['connect','reply','approve','withdraw','review','retry-jira','teams','share','ask','infra','reset']),
+ action:z.enum(['connect','reply','approve','review','retry-jira','teams','share','ask','infra','reset']),
  actionId:z.string().uuid(), userId:z.string().min(1).max(100),
  projectId:z.string().min(1).max(100).optional(), requestId:z.string().min(1).max(100).optional(),
  externalId:z.string().min(1).max(100).optional(), question:z.string().max(2000).optional(),
@@ -89,16 +89,10 @@ export function applyAction(s:Workspace,input:Action,providedResolution?:Resolut
   const ext=externalProjects.find(p=>p.externalId===a.externalId);if(!ext)throw new Error('Select an existing project.');
   const existing=s.projects.find(p=>p.externalId===ext.externalId && canSeeProject(p,person));
   if(!existing)s.projects.push({...ext,ownerTeam:person.team,id:uid(),selectedTeams:[...ext.selectedTeams],creatorId:person.id,shared:false,connectedAt:now()});
- }else if(['reply','approve','withdraw','review'].includes(a.action)){
+ }else if(['reply','approve','review'].includes(a.action)){
   const r=s.requests.find(r=>r.id===a.requestId);if(!r || r.toTeam!==person.team)throw new Error('Only the receiving team can update this request.');
   if(a.action==='review'){if(r.status==='answered')throw new Error('This request is already answered.');r.status='in_review';}
-  else if(a.action==='withdraw'){
-   if(r.kind!=='question'||!r.approved)throw new Error('Only an approved answer can be withdrawn.');
-   r.approved=false;
-   r.approvalWithdrawnAt=now();
-   s.knowledge=s.knowledge.filter(k=>k.requestId!==r.id);
-   event(s,'knowledge_withdrawn',person,r.projectId,r.id);
-  }else {
+  else {
    if(a.action==='reply'){
     if(r.status==='answered')throw new Error('This request already has a response.');
     if(!a.answer?.trim()||a.answer.length>6000)throw new Error('Enter a response between 1 and 6,000 characters.');
@@ -153,6 +147,17 @@ export function applyAction(s:Workspace,input:Action,providedResolution?:Resolut
   }else throw new Error('Unknown workspace action.');
  }
  s.processed=[...s.processed,a.actionId].slice(-500);return s;
+}
+export function withdrawApproval(s:Workspace,input:{userId:string;actionId:string;requestId?:string}):Workspace {
+ const person=people.find(p=>p.id===input.userId);if(!person)throw new Error('Choose a valid demo persona.');
+ if(s.processed.includes(input.actionId))return s;
+ const r=s.requests.find(r=>r.id===input.requestId);if(!r || r.toTeam!==person.team)throw new Error('Only the receiving team can update this request.');
+ if(r.kind!=='question'||!r.approved)throw new Error('Only an approved answer can be withdrawn.');
+ r.approved=false;
+ r.approvalWithdrawnAt=now();
+ s.knowledge=s.knowledge.filter(k=>k.requestId!==r.id);
+ event(s,'knowledge_withdrawn',person,r.projectId,r.id);
+ s.processed=[...s.processed,input.actionId].slice(-500);return s;
 }
 export function visibleState(s:Workspace,p:Person){
  const projects=s.projects.filter(project=>canSeeProject(project,p));const ids=new Set(projects.map(x=>x.id));

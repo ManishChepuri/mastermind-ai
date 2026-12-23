@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, clean, eligibleKnowledge, parseAction, resolveQuestion, topicOf, visibleState } from '../lib/engine';
+import { applyAction, clean, eligibleKnowledge, parseAction, resolveQuestion, topicOf, visibleState, withdrawApproval } from '../lib/engine';
 import { seedWorkspace, people } from '../lib/data';
 import type { Action } from '../lib/types';
 import { getQuestionProvider, ProviderConfigurationError } from '../lib/providers';
@@ -211,10 +211,12 @@ test('receiving team withdrawal keeps the reply, removes its source, and reopens
  const request=state.requests[0];
  const answer='Use the approved private connection.';
  applyAction(state,action({action:'reply',userId:'jordan',requestId:request.id,answer,approve:true}));
- assert.throws(()=>applyAction(state,action({action:'withdraw',userId:'priya',requestId:request.id})),/Only the receiving team/);
- const withdraw=action({action:'withdraw',userId:'jordan',requestId:request.id});
- applyAction(state,withdraw);
- applyAction(state,withdraw);
+ assert.throws(()=>applyAction(state,action({action:'withdraw',userId:'jordan',requestId:request.id})));
+ assert.equal(request.approved,true);
+ assert.throws(()=>withdrawApproval(state,{userId:'priya',actionId:crypto.randomUUID(),requestId:request.id}),/Only the receiving team/);
+ const withdraw={userId:'jordan',actionId:crypto.randomUUID(),requestId:request.id};
+ withdrawApproval(state,withdraw);
+ withdrawApproval(state,withdraw);
  assert.equal(state.events.filter(e=>e.type==='knowledge_withdrawn').length,1);
  assert.equal(request.approved,false);
  assert.ok(request.approvalWithdrawnAt);

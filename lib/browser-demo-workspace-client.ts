@@ -1,6 +1,6 @@
 import { integrationCatalog, people, seedWorkspace, teams } from './data';
 import type { DemoWorkspaceClient } from './demo-workspace-client';
-import { applyAction, parseAction, visibleState } from './engine';
+import { applyAction, parseAction, visibleState, withdrawApproval } from './engine';
 import type { Workspace } from './types';
 
 const databaseName = 'mastermind-visitor-demo';
@@ -68,8 +68,16 @@ export const browserDemoWorkspaceClient: DemoWorkspaceClient = {
     };
   },
   async submit(persona, projectId, action) {
-    const command = parseAction({ ...action, actionId: crypto.randomUUID(), userId: persona, projectId });
     if (!people.some(candidate => candidate.id === persona)) throw new Error('Choose a valid demo persona.');
+    const actionId = crypto.randomUUID();
+    if (action.action === 'withdraw') {
+      await accessWorkspace(({ state, revision }) => ({
+        state: withdrawApproval(state, { userId: persona, actionId, requestId: action.requestId }),
+        revision: revision + 1,
+      }));
+      return;
+    }
+    const command = parseAction({ ...action, actionId, userId: persona, projectId });
     await accessWorkspace(({ state, revision }) => ({
       state: command.action === 'reset' ? seedWorkspace() : applyAction(state, command),
       revision: revision + 1,
