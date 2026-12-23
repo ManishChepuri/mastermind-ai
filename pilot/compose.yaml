@@ -37,6 +37,8 @@ services:
       GOTRUE_SITE_URL: http://127.0.0.1:${PILOT_WEB_PORT:?set the local frontend port}
       GOTRUE_DISABLE_SIGNUP: 'true'
       GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true'
+      # The Supabase browser SDK sends this through the local gateway.
+      GOTRUE_CORS_ALLOWED_HEADERS: apikey
       GOTRUE_JWT_SECRET: ${PILOT_JWT_SECRET:?generate a private pilot env file}
       GOTRUE_JWT_ADMIN_ROLES: service_role
       GOTRUE_JWT_AUD: authenticated

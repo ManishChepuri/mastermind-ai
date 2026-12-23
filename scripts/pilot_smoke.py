@@ -90,7 +90,14 @@ def setup(stack):
     return pilot, base_env, web_env, api_env, api_port, web_port, api, web, supabase, key
 
 
-def auth_preflight(client, supabase, key, pilot):
+def auth_preflight(client, supabase, web, key, pilot):
+    preflight = client.options(f"{supabase}/auth/v1/token", params={"grant_type": "password"}, headers={
+        "Origin": web, "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "apikey,authorization,content-type,x-client-info,x-supabase-api-version",
+    })
+    allowed_headers = {item.strip().lower() for item in preflight.headers.get("access-control-allow-headers", "").split(",")}
+    check(preflight.is_success and preflight.headers.get("access-control-allow-origin") in ("*", web)
+          and "apikey" in allowed_headers, "Local Auth does not allow the Supabase SDK's browser sign-in preflight.")
     actors = {}
     for role in PROJECTS_BY_ROLE:
         sign_in = client.post(f"{supabase}/auth/v1/token", params={"grant_type": "password"},
@@ -99,7 +106,7 @@ def auth_preflight(client, supabase, key, pilot):
         actors[role] = {"Authorization": f"Bearer {sign_in.json()['access_token']}"}
         identity = client.get(f"{supabase}/auth/v1/user", headers={**actors[role], "apikey": key})
         check(identity.status_code == 200, f"Supabase Auth could not read the new session for {role}.")
-    print("PASS isolated Auth preflight with real database-backed sign-in and identity reads", flush=True)
+    print("PASS isolated Auth browser preflight, real sign-in and database-backed identity reads", flush=True)
     return actors
 
 
@@ -160,7 +167,7 @@ def run(stack, proof):
         "api": [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(api_port), "--no-access-log"],
     }
     with httpx.Client(timeout=20, trust_env=False) as client:
-        actors = auth_preflight(client, supabase, key, pilot)
+        actors = auth_preflight(client, supabase, web, key, pilot)
     with (proof / "next-build.log").open("x") as log:
         subprocess.run(commands["build"], cwd=ROOT, env=web_env, stdout=log, stderr=subprocess.STDOUT,
                        timeout=300, check=True)
