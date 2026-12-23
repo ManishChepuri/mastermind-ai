@@ -1,7 +1,7 @@
 # Live team requests
 
-This increment handles requests, replies, and version-specific approvals in Supabase and FastAPI.
-It does not add Jira delivery, approved-answer retrieval or indexing, or calls to cloud services.
+Requests, replies, and version-specific approvals are stored in Supabase and served by FastAPI.
+See `docs/LIVE_KNOWLEDGE.md` for approved-answer retrieval and indexing.
 The default demo is unchanged.
 
 ## Configure a fictional local workspace
@@ -12,7 +12,8 @@ A trusted operator then inserts `teams`, `team_members`, and `project_request_ro
 Each route identifies a project, a sending team, a different verified receiving team in the same organization, and the `shared_context` label permitted to leave the project.
 Use `team_members.can_approve` for the people who may approve or withdraw guidance on their team's behalf.
 Deactivate a route to stop new handoffs without changing the audience of existing requests.
-There is no administrator UI or topic-to-team inference in this increment.
+There is no administrator UI.
+The Azure mode lets an operator configure a verified topic, selected scope, and consent-based automatic routing on each route.
 
 For the reference fixture, make Alex and Priya members of Fraud Engineering with access to Fraud Scoring Service.
 Make Jordan a Security Architecture approver without project access.
@@ -33,7 +34,7 @@ Alex can jump to the latest reply from the original history entry, or find it in
 Open the request again as Jordan to approve that version explicitly.
 Save a revision to confirm that the new version starts unapproved, then approve and withdraw it.
 The UI refreshes on window focus, periodically, or on demand with **Refresh requests**.
-Approval is recorded but does not publish guidance to search.
+In Azure mode, current approval is queued for indexing and its status appears next to the approved version.
 
 ## Access and delivery
 
@@ -51,7 +52,7 @@ Approval is recorded but does not publish guidance to search.
   An approval records the authorized approver, timestamp, and the two teams scoped to the original project.
   Superseded approval is historical, and withdrawal ends the recorded approval without removing the reply from the original request.
   A withdrawn version cannot be reapproved; send a revised version if new guidance is needed.
-  No response version is read by retrieval in this increment.
+  Only the currently approved version is eligible for retrieval, and only in its original project and recorded audience.
 - The same gap receipt and handoff payload can be replayed safely.
   Equivalent pending handoffs for the same requester and route link to one request; different senders do not get silently merged.
   Amendments, approved versions, and review actions are not external notifications or external writes.

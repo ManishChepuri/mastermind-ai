@@ -35,7 +35,10 @@
   color: var(--text-primary);
   font-size: 16px;
 }
-.live-form input:not(:last-of-type) { margin-bottom: 8px; }
+.live-form input:not(:last-of-type, [type='checkbox']) { margin-bottom: 8px; }
+.live-consent label { display: flex; min-height: 44px; align-items: center; gap: 10px; cursor: pointer; }
+.live-consent input[type='checkbox'] { width: 18px; min-height: 18px; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }
+.live-consent p { margin: -2px 0 3px 28px; max-width: 65ch; }
 .live-form textarea { resize: vertical; }
 .live-form textarea::placeholder { color: var(--text-secondary); }
 .live-form .button { justify-self: start; margin-top: 8px; min-height: 44px; }
@@ -67,9 +70,14 @@
 .live-answer h4 { margin: 0; font-size: 15px; font-weight: 600; }
 .live-answer p, .live-source blockquote { max-width: 72ch; overflow-wrap: anywhere; }
 .live-answer p { margin: 10px 0 14px; }
+.live-answer-message { white-space: pre-wrap; }
+.live-citations { display: flex; flex-wrap: wrap; gap: 8px; }
 .live-answer .citation { min-height: 44px; font-size: 13px; padding-inline: 10px; }
 .live-answer .citation svg { flex: none; }
-.live-answer .citation span { overflow-wrap: anywhere; }
+.live-answer .citation span { overflow-wrap: anywhere; text-align: start; }
+.live-answer .citation small { display: block; color: var(--text-secondary); }
+.live-knowledge-row .live-request-row-copy strong { display: flex; align-items: center; gap: 8px; }
+.live-knowledge-row svg { flex: none; }
 .live-source .panel-heading { flex-wrap: wrap; align-items: baseline; }
 .live-source blockquote {
   margin: 12px 0 0;

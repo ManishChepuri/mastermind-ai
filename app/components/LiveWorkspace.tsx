@@ -1,13 +1,13 @@
 'use client';
 
 import type { Session } from '@supabase/supabase-js';
-import { FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send } from 'lucide-react';
+import { BadgeCheck, FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   createLiveClient, describeLiveError, LiveRequestError, openCitedPassage,
   type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject, type LiveRequestOptions, type LiveRequestTab,
 } from '@/lib/live-client';
-import LiveSourceUpload from './LiveSourceUpload';
+import LiveKnowledge, { sourceKinds } from './LiveKnowledge';
 import { LiveHandoff, LiveInbox, LiveProjectRequests, LiveRequestDetail } from './LiveTeamRequests';
 import ProjectPicker from './ProjectPicker';
 
@@ -94,10 +94,16 @@ function stillCited(source: OpenSource, entries: LiveAnswer[]) {
     && c.title === source.citation.title && c.excerpt === source.citation.excerpt));
 }
 
+const outcomes: Record<LiveAnswer['outcome'], string> = {
+  answer: 'Cited answer', gap: 'No matching evidence', source_unavailable: 'Source unavailable', clarify: 'More detail needed',
+  conflict: 'Conflicting guidance', access: 'Unable to safely share', outside_scope: 'Owner outside project scope', routed: 'Team request sent',
+};
+
 function Questions({ client, token, project, revision, onAccessChanged, onOpenRequest }: {
   client: LiveClient; token: string; project: LiveProject; revision: number; onAccessChanged: () => void; onOpenRequest: (id: string) => void;
 }) {
   const [question, setQuestion] = useState('');
+  const [allowHandoff, setAllowHandoff] = useState(false);
   const [options, setOptions] = useState<LiveRequestOptions | null>(null);
   const [optionError, setOptionError] = useState(false);
   const [history, setHistory] = useState<LiveAnswer[] | null>(null);
@@ -106,7 +112,7 @@ function Questions({ client, token, project, revision, onAccessChanged, onOpenRe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [submissionStatus, setSubmissionStatus] = useState('');
-  const attempt = useRef<{ text: string; key: string } | null>(null);
+  const attempt = useRef<{ text: string; key: string; allowHandoff: boolean } | null>(null);
   const askRequest = useRef<AbortController | null>(null);
   const sourceRequest = useRef<AbortController | null>(null);
   const historyRequest = useRef<AbortController | null>(null);
@@ -164,19 +170,22 @@ function Questions({ client, token, project, revision, onAccessChanged, onOpenRe
     event.preventDefault();
     const text = question.trim();
     if (!text || askRequest.current) return;
-    if (attempt.current?.text !== text) attempt.current = { text, key: crypto.randomUUID() };
+    if (attempt.current?.text !== text || attempt.current.allowHandoff !== allowHandoff) {
+      attempt.current = { text, allowHandoff, key: crypto.randomUUID() };
+    }
     const controller = new AbortController();
     askRequest.current = controller;
     setBusy(true);
     setError('');
     setSubmissionStatus('');
     try {
-      const result = await client.ask(project.id, text, attempt.current.key, token, controller.signal);
+      const result = await client.ask(project.id, text, allowHandoff, attempt.current.key, token, controller.signal);
       if (controller.signal.aborted) return;
       historyRequest.current?.abort();
       setHistory(entries => [result, ...(entries ?? []).filter(entry => entry.id !== result.id)].slice(0, 50));
       setHistoryError('');
       setQuestion('');
+      setAllowHandoff(false);
       setSubmissionStatus('Question saved to history.');
       attempt.current = null;
       onAccessChanged();
@@ -215,9 +224,13 @@ function Questions({ client, token, project, revision, onAccessChanged, onOpenRe
         <textarea id="live-question" maxLength={2000} rows={3} required value={question} disabled={busy}
           aria-describedby={project.visibility === 'shared' ? 'live-question-sharing' : undefined}
           onChange={event => setQuestion(event.target.value)} placeholder="What do you need to know?" />
-        {project.visibility === 'shared' && <p id="live-question-sharing" className="quiet-note">
-          Your question stays private unless you choose to share it with a verified team.
-        </p>}
+        {project.visibility === 'shared' && <div className="live-consent">
+          <label><input type="checkbox" checked={allowHandoff} disabled={busy} aria-describedby="live-question-sharing"
+            onChange={event => setAllowHandoff(event.target.checked)} /> Send to the verified owner if no answer is found</label>
+          <p id="live-question-sharing" className="quiet-note">
+            If selected, your question and the approved project label may be shared with the owning team. Leave out sensitive details.
+          </p>
+        </div>}
         <button className="button primary" type="submit" disabled={busy || !question.trim()}>
           <Send size={15} aria-hidden="true" />{busy ? 'Looking for evidence…' : 'Ask question'}
         </button>
@@ -236,39 +249,47 @@ function Questions({ client, token, project, revision, onAccessChanged, onOpenRe
         <article className="panel live-answer" aria-labelledby={`question-${entry.id}`}>
           <h3 id={`question-${entry.id}`}>{entry.question}</h3>
           <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})}</time>
-          <h4>{entry.outcome === 'answer' ? 'Cited answer' : entry.outcome === 'gap' ? 'No matching evidence' : 'Source unavailable'}</h4>
-          <p>{entry.message}</p>
-          {entry.outcome === 'gap' && project.visibility === 'shared' && <LiveHandoff client={client} token={token} entry={entry}
+          <h4>{outcomes[entry.outcome]}</h4>
+          <p className="live-answer-message">{entry.message}</p>
+          {(entry.outcome === 'gap' || entry.outcome === 'routed') && project.visibility === 'shared' && <LiveHandoff client={client} token={token} entry={entry}
             options={options} onOpen={onOpenRequest} onRefresh={onAccessChanged} />}
-          {entry.citations.map(citation => {
-            const expanded = openSource?.status === 'ready' && openSource.questionId === entry.id && openSource.citation.start === citation.start;
-            return <button type="button" className="citation" key={`${citation.source_id}:${citation.start}`} aria-expanded={expanded}
-              onClick={event => {
-                sourceTrigger.current = event.currentTarget;
-                if (expanded) closeSource(); else void showSource(entry.id, citation);
-              }}>
-              <FileText size={16} aria-hidden="true" /><span>{citation.title}</span>
-            </button>;
-          })}
+          {!!entry.citations.length && <div className="live-citations" aria-label="Supporting sources">
+            {entry.citations.map(citation => {
+              const expanded = openSource?.status === 'ready' && openSource.questionId === entry.id &&
+                openSource.citation.source_id === citation.source_id && openSource.citation.start === citation.start && openSource.citation.end === citation.end;
+              const Icon = citation.kind === 'approved_answer' ? BadgeCheck : FileText;
+              return <button type="button" className="citation" key={`${citation.source_id}:${citation.start}:${citation.end}`} aria-expanded={expanded}
+                onClick={event => {
+                  sourceTrigger.current = event.currentTarget;
+                  if (expanded) closeSource(); else void showSource(entry.id, citation);
+                }}>
+                <Icon size={16} aria-hidden="true" /><span>{citation.title}{citation.version !== null && <small>Version {citation.version}</small>}
+                  {citation.page !== null && <small>Page {citation.page}</small>}</span>
+              </button>;
+            })}
+          </div>}
         </article>
         {openSource?.questionId === entry.id && (openSource.status === 'loading' ?
           <p role="status" className="quiet-note">Checking access to the source…</p> :
           <section className="panel live-source" aria-labelledby="live-source-title">
             <div className="panel-heading"><h3 id="live-source-title">{openSource.citation.title}</h3>
               <button className="text-button" type="button" onClick={closeSource}>Close source</button></div>
-            <p className="quiet-note">The cited passage is highlighted.</p>
-            <blockquote>{openSource.span.before}<mark>{openSource.span.excerpt}</mark>{openSource.span.after}</blockquote>
+            <p className="quiet-note">{sourceKinds[openSource.citation.kind]}
+              {openSource.citation.owner && ` · ${openSource.citation.owner}`}
+              {openSource.citation.published_at && <> · <time dateTime={openSource.citation.published_at}>
+                {new Date(openSource.citation.published_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time></>}
+            </p>
+            <blockquote>{openSource.span.before.replaceAll('\f', '\n\n')}<mark>{openSource.span.excerpt}</mark>{openSource.span.after.replaceAll('\f', '\n\n')}</blockquote>
           </section>)}
       </Fragment>)}
     </section>
-    {project.can_ingest && <LiveSourceUpload client={client} projectId={project.id} token={token} />}
   </>;
 }
 
 function SignedIn({ client, session, brand, signOut }: BrandProps & { client: LiveClient; session: Session; signOut: () => void }) {
   const { state, refresh, revision } = useLiveProjects(client, session.access_token);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [screen, setScreen] = useState<'questions' | 'requests' | 'inbox'>('questions');
+  const [screen, setScreen] = useState<'questions' | 'requests' | 'knowledge' | 'inbox'>('questions');
   const [inboxTab, setInboxTab] = useState<LiveRequestTab>('incoming');
   const [requestId, setRequestId] = useState<string | null>(null);
   const selected = state?.projects.find(project => project.id === selectedId);
@@ -306,12 +327,15 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
           !state ? <p role="status">Loading your projects…</p> : state.error ?
           <div className="panel live-empty"><h1>Projects could not load</h1><p role="alert">{state.error}</p>
             <button type="button" className="button secondary" onClick={refresh}>Try again</button></div> : selected ? <>
-          {selected.visibility === 'shared' && <div className="live-request-tabs live-project-tabs" role="group" aria-label="Project view">
+          <div className="live-request-tabs live-project-tabs" role="group" aria-label="Project view">
             <button type="button" aria-pressed={screen === 'questions'} onClick={() => changeScreen('questions')}>Questions</button>
-            <button type="button" aria-pressed={screen === 'requests'} onClick={() => changeScreen('requests')}>Project requests</button>
-          </div>}
+            <button type="button" aria-pressed={screen === 'knowledge'} onClick={() => changeScreen('knowledge')}>Knowledge</button>
+            {selected.visibility === 'shared' && <button type="button" aria-pressed={screen === 'requests'}
+              onClick={() => changeScreen('requests')}>Project requests</button>}
+          </div>
           {screen === 'requests' && selected.visibility === 'shared' ?
             <LiveProjectRequests key={selected.id} {...shared} projectId={selected.id} name={selected.name} onOpen={openRequest} /> :
+            screen === 'knowledge' ? <LiveKnowledge key={selected.id} {...shared} project={selected} /> :
             <Questions key={selected.id} client={client} token={session.access_token} project={selected} revision={revision}
               onAccessChanged={refresh} onOpenRequest={openRequest} />}
           </> : <section className="panel live-empty">

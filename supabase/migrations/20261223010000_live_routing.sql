@@ -19,7 +19,9 @@ $$;
 
 -- One private retrieval receipt per existing question lease. Its answer is rendered from
 -- current exact spans only, and non-answer decision codes contain no source data.
-alter table mastermind_private.project_questions add column retrieval jsonb;
+alter table mastermind_private.project_questions add column retrieval jsonb,
+  add column allow_handoff boolean not null default false;
+grant insert (allow_handoff) on mastermind_private.project_questions to authenticated;
 
 create function public.read_project_retrievals(p_project uuid, p_id uuid)
 returns jsonb language sql stable security invoker set search_path = '' as $$
@@ -87,7 +89,7 @@ begin
   begin
     update mastermind_private.project_questions set outcome = 'gap', lease_id = null, lease_until = null,
       retrieval = p_result where id = q.id;
-    if p_auto and decision = 'handoff_available' and route.automatic_handoff then
+    if p_auto and q.allow_handoff and decision = 'handoff_available' and route.automatic_handoff then
       cleaned := btrim(regexp_replace(q.question, '[[:space:]]+', ' ', 'g'));
       handoff := public.create_team_request_internal(q.id, route.id, cleaned);
       if handoff->>'state' is distinct from 'ok' then raise sqlstate 'MM001'; end if;

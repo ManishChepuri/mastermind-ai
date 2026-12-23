@@ -101,6 +101,7 @@ def test_live_hybrid_reuse_lifecycle(workspace, monkeypatch):
         routed = body(ask(alex, A, VM, auto=True, key=attempt))
         assert routed["outcome"] == "routed" and not routed["citations"]
         assert body(ask(alex, A, VM, auto=True, key=attempt)) == routed
+        assert body(ask(alex, A, VM, auto=False, key=attempt), 409)["error"]["code"] == "idempotency_conflict"
         assert body(ask(alex, A, VM, auto=True))["outcome"] == "routed"
         [team_request] = requests()
         request_url = f"/v1/requests/{team_request['id']}"
@@ -171,3 +172,17 @@ def test_live_hybrid_reuse_lifecycle(workspace, monkeypatch):
         before = len(azure.model_requests)
         body(ask(priya, P, auto=True), 503)
         assert len(azure.model_requests) == before and len(requests()) == 1
+        azure.extra_hit = None
+        body(jordan.post(request_url, headers=J, json={"action": "revise", "version": 2, "body": REPLY + " Review the audit log."}))
+        body(jordan.post(request_url, headers=J, json={"action": "approve", "version": 3}))
+        assert refresh_index(f, azure).ready == 1
+        [third] = body(ask(priya, P))["citations"]
+        assert third["version"] == 3
+        new_policy = {"project_id": project, "title": "Restricted dataset policy revision", "is_policy": True,
+                      "content": "Do not grant workloads access to restricted datasets pending policy review."}
+        body(alex.post("/v1/documents/ingest", headers=A, json=new_policy), 201)
+        body(priya.get(f"/v1/sources/{third['source_id']}", headers=P), 404)
+        assert not any(s["kind"] == "approved_answer" for s in knowledge(priya, P))
+        assert body(jordan.get(request_url, headers=J))["replies"][0]["index_status"] == "unavailable"
+        assert body(ask(priya, P, auto=True), 503)["error"]["code"] == "index_not_ready"
+        assert len(requests()) == 1

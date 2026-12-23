@@ -1,6 +1,8 @@
 """Authenticated live workspace and grounded retrieval API, separate from the demo."""
 
 import asyncio
+import base64
+import binascii
 import os
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -13,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .live_knowledge import RetrievalReceipt, index_profile, read_knowledge, resolve_hybrid
+from .pdf_extract import MAX_PDF_BYTES, extract_pdf
 from .question_history import QuestionEntry, QuestionHistory, StoredQuestion, fingerprint, render_question, render_retrieval
 from .retrieval import Passage, extractive_pick, passages
 from .supabase import ServiceError, SupabaseSession, trusted_origin, unavailable, verified_session
@@ -55,6 +58,14 @@ class IngestDocument(BaseModel):
     title: Annotated[str, StringConstraints(min_length=1, max_length=160)]
     content: Annotated[str, StringConstraints(min_length=1, max_length=8000, pattern=r"^[^\x00]+$")]
     source_format: Literal["text", "markdown"] = "text"
+    is_policy: bool = False
+
+
+class IngestPDF(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    project_id: UUID
+    title: Annotated[str, StringConstraints(min_length=1, max_length=160)]
+    pdf: Annotated[str, StringConstraints(min_length=1, max_length=349528)]
     is_policy: bool = False
 
 
@@ -152,6 +163,41 @@ async def ingest(body: IngestDocument, request: Request):
                                                                body.source_format, body.is_policy))
 
 
+@app.post("/v1/documents/ingest-pdf", response_model=DocumentRef, status_code=201)
+async def ingest_pdf(request: Request):
+    async with verified_session(request) as session:
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 360_000:
+                raise ServiceError(413, "source_too_large", "Choose a PDF under 256 KiB.")
+            raw.extend(chunk)
+        try:
+            body = IngestPDF.model_validate_json(raw)
+            original = base64.b64decode(body.pdf, validate=True)
+        except (ValueError, binascii.Error):
+            raise ServiceError(422, "invalid_pdf", "Choose a readable, text-based PDF.") from None
+        project = await visible_project(session, body.project_id)
+        if not project.can_ingest:
+            raise ServiceError(403, "forbidden", "Only the project creator can ingest a document.")
+        if len(original) > MAX_PDF_BYTES:
+            raise ServiceError(413, "source_too_large", "Choose a PDF under 256 KiB.")
+        status, text = await extract_pdf(original)
+        if status != "ok":
+            message = {"encrypted": "Encrypted PDFs are not supported.", "scanned": "This PDF has no readable text.",
+                       "too_large": "Choose a PDF with up to 12 pages and 8,000 extracted characters."}.get(
+                           status, "Choose a readable, text-based PDF.")
+            raise ServiceError(422, f"pdf_{status}", message)
+        saved = await session.rpc("ingest_pdf_source", p_project=str(body.project_id), p_title=body.title,
+                                  p_text=text, p_base64=body.pdf, p_policy=body.is_policy)
+        if saved["state"] == "ok":
+            return DocumentRef.model_validate(saved["source"])
+        if saved["state"] == "exists":
+            raise ServiceError(409, "document_exists", "The project already has this document.")
+        if saved["state"] == "forbidden":
+            raise ServiceError(403, "forbidden", "Only the project creator can ingest a document.")
+        raise unavailable()
+
+
 @app.get("/v1/documents/{source_id}", response_model=Document)
 async def document(source_id: UUID, request: Request):
     async with verified_session(request) as session:
@@ -220,10 +266,11 @@ async def ask(body: Ask, request: Request, idempotency_key: Annotated[UUID | Non
             raise ServiceError(422, "missing_idempotency_key", "Provide an Idempotency-Key for the question.")
         lease = str(uuid4())
         result = await session.rpc("claim_project_question", p_project=str(body.project_id),
-                                   p_key=str(idempotency_key), p_question=body.question, p_lease=lease)
+                                   p_key=str(idempotency_key), p_question=body.question, p_lease=lease,
+                                   p_allow_handoff=body.allow_handoff)
         state = result["state"]
         if state == "conflict":
-            raise ServiceError(409, "idempotency_conflict", "This key was already used for a different question.")
+            raise ServiceError(409, "idempotency_conflict", "This key was already used for a different submission.")
         if state == "busy":
             raise ServiceError(409, "question_in_progress", "This question is still being answered. Try again.", True)
         if state == "finished":

@@ -109,7 +109,7 @@ def test_history_retry_and_revocation(monkeypatch):
                 entry = committed.json()
                 assert entry["message"] == content and entry["citations"][0]["source_id"] == source_id
                 assert submit(api, author).json() == entry
-                assert evaluations == [question, question]  # Failure, retry. No duplicate evaluation.
+                assert evaluations == [question]  # Disabled mode rejects before evaluation; only the successful retry runs.
                 changed = submit(api, author, body={**payload, "question": "A different question"})
                 assert changed.status_code == 409 and changed.json()["error"]["code"] == "idempotency_conflict"
                 with TestClient(main.app) as reload:

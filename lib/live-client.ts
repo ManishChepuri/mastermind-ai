@@ -3,13 +3,23 @@ import { z } from 'zod';
 
 const project = z.object({ id: z.string().uuid(), name: z.string(), external_reference: z.string().nullable(),
   visibility: z.enum(['private', 'shared']), can_ingest: z.boolean() });
-const citation = z.object({ source_id: z.string().uuid(), title: z.string(), excerpt: z.string(), start: z.number().int().nonnegative(), end: z.number().int().positive() });
+const sourceKind = z.enum(['policy', 'document', 'approved_answer']);
+const indexStatus = z.enum(['pending', 'ready', 'failed']);
+const citation = z.object({ source_id: z.string().uuid(), title: z.string(), excerpt: z.string(),
+  start: z.number().int().nonnegative(), end: z.number().int().positive(), kind: sourceKind,
+  owner: z.string().nullable(), version: z.number().int().positive().nullable(), published_at: z.string().datetime({ offset: true }).nullable(),
+  page: z.number().int().positive().nullable() });
 const source = z.object({ id: z.string().uuid(), project_id: z.string().uuid(), title: z.string(), content: z.string() });
-const receipt = { id: z.string().uuid(), question: z.string(), created_at: z.string().datetime({ offset: true }), message: z.string() };
+const knowledgeSource = source.omit({ content: true }).extend({ kind: sourceKind, owner: z.string(),
+  version: z.number().int().positive().nullable(), published_at: z.string().datetime({ offset: true }), index_status: indexStatus,
+  revision: z.string() });
+const receipt = { id: z.string().uuid(), question: z.string(), created_at: z.string().datetime({ offset: true }),
+  message: z.string(), route_id: z.string().uuid().nullable() };
 const answer = z.discriminatedUnion('outcome', [
   z.object({ ...receipt, outcome: z.literal('answer'), citations: z.array(citation).min(1) }),
   z.object({ ...receipt, outcome: z.literal('gap'), citations: z.array(citation).length(0) }),
-  z.object({ ...receipt, outcome: z.literal('source_unavailable'), citations: z.array(citation).length(0) }),
+  z.object({ ...receipt, outcome: z.enum(['source_unavailable', 'clarify', 'conflict', 'access', 'outside_scope', 'routed']),
+    citations: z.array(citation).length(0) }),
 ]);
 
 const id = z.string().uuid();
@@ -21,6 +31,7 @@ const requestSummary = z.object({ id, question: z.string(), shared_context: z.st
   status: z.enum(['open', 'in_review', 'answered']), jira_status: z.literal('not_connected'), incoming: z.boolean(), outgoing: z.boolean() });
 const replyVersion = z.object({ version: z.number().int().positive(), body: z.string(), created_at: timestamp,
   approval_status: z.enum(['unapproved', 'approved', 'superseded', 'withdrawn']),
+  index_status: z.union([indexStatus, z.literal('unavailable')]).nullable(),
   approval: z.object({ approved_at: timestamp, withdrawn_at: timestamp.nullable(), sending_team: z.string(),
     receiving_team: z.string(), scope: z.literal('original_project') }).nullable() });
 const requestDetail = requestSummary.extend({ can_approve: z.boolean(), replies: z.array(replyVersion) });
@@ -38,6 +49,7 @@ export type LiveRequestAction = { action: 'review' } | { action: 'reply'; body: 
 export type LiveProject = z.infer<typeof project>;
 export type LiveCitation = z.infer<typeof citation>;
 export type LiveSource = z.infer<typeof source>;
+export type LiveKnowledgeSource = z.infer<typeof knowledgeSource>;
 export type LiveAnswer = z.infer<typeof answer>;
 
 function trustedOrigin(value: string) {
@@ -73,7 +85,12 @@ export function describeLiveError(error: unknown) {
     if (error.status === 403 || error.status === 404) return 'This content is no longer available to your account.';
     if (error.code === 'question_in_progress') return 'This question is still being answered. Try again in a moment.';
     if (error.code === 'idempotency_conflict') return 'This submission already belongs to a different question. Edit the question to send it again.';
-    if (error.code === 'document_exists') return 'This project already has a text source.';
+    if (error.code === 'document_exists') return 'This source is already in the project.';
+    if (error.code === 'index_not_ready') return 'Search is updating. Try again when indexing is complete.';
+    if (error.code === 'pdf_encrypted') return 'Choose a PDF without password protection.';
+    if (error.code === 'pdf_scanned') return 'This PDF has no readable text. Export it as a text-based PDF and try again.';
+    if (error.code === 'pdf_too_large' || error.code === 'source_too_large') return 'Choose a PDF under 256 KiB with up to 12 pages and 8,000 extracted characters.';
+    if (error.code === 'invalid_pdf' || error.code === 'pdf_invalid') return 'Choose a readable, text-based PDF.';
     if (error.code === 'sensitive_text') return 'Remove possible credentials or sensitive numbers before sharing.';
     if (error.code === 'handoff_conflict') return 'This question already has a handoff. Refresh your history to open it.';
     if (error.code === 'reply_conflict') return 'This request changed. Check the latest reply before trying again.';
@@ -114,8 +131,9 @@ export function createLiveClient() {
     async listProjects(token: string, signal: AbortSignal) {
       return z.object({ projects: z.array(project) }).parse(await request('/v1/me/projects', token, signal)).projects;
     },
-    async ask(projectId: string, question: string, key: string, token: string, signal: AbortSignal) {
-      return answer.parse(await request('/v1/ask', token, signal, { project_id: projectId, question }, key));
+    async ask(projectId: string, question: string, allowHandoff: boolean, key: string, token: string, signal: AbortSignal) {
+      return answer.parse(await request('/v1/ask', token, signal,
+        { project_id: projectId, question, allow_handoff: allowHandoff }, key));
     },
     async questions(projectId: string, token: string, signal: AbortSignal) {
       return z.object({ questions: z.array(answer) }).parse(
@@ -141,11 +159,21 @@ export function createLiveClient() {
       return requestDetail.parse(await request(`/v1/requests/${encodeURIComponent(requestId)}`, token, signal, action));
     },
     async source(sourceId: string, token: string, signal: AbortSignal) {
-      return source.parse(await request(`/v1/documents/${encodeURIComponent(sourceId)}`, token, signal));
+      return source.parse(await request(`/v1/sources/${encodeURIComponent(sourceId)}`, token, signal));
     },
-    async ingest(projectId: string, title: string, content: string, token: string, signal: AbortSignal) {
+    async knowledge(projectId: string, token: string, signal: AbortSignal) {
+      return z.array(knowledgeSource).parse(await request(`/v1/projects/${encodeURIComponent(projectId)}/knowledge`, token, signal));
+    },
+    async ingest(projectId: string, title: string, content: string, sourceFormat: 'text' | 'markdown', isPolicy: boolean,
+      token: string, signal: AbortSignal) {
       return source.omit({ content: true }).parse(await request('/v1/documents/ingest', token, signal,
-        { project_id: projectId, title, content }));
+        { project_id: projectId, title, content, source_format: sourceFormat, is_policy: isPolicy }));
+    },
+    async ingestPdf(projectId: string, title: string, bytes: Uint8Array, isPolicy: boolean, token: string, signal: AbortSignal) {
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return source.omit({ content: true }).parse(await request('/v1/documents/ingest-pdf', token, signal,
+        { project_id: projectId, title, pdf: btoa(binary), is_policy: isPolicy }));
     },
   };
 }

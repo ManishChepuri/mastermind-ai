@@ -28,6 +28,7 @@ class Citation(BaseModel):
     owner: str | None = None
     version: int | None = None
     published_at: datetime | None = None
+    page: int | None = None
 
 
 class StoredQuestion(BaseModel):
@@ -94,6 +95,7 @@ def render_retrieval(saved: StoredQuestion, receipt: RetrievalReceipt, sources: 
             break
         citations.append(Citation(source_id=source.id, title=source.title, kind=source.kind, owner=source.owner,
                                   version=source.version, published_at=source.published_at, start=locator.start,
+                                  page=1 + source.content.count("\f", 0, locator.start) if source.source_format == "pdf" else None,
                                   end=locator.end, excerpt=source.content[locator.start:locator.end]))
     else:
         if citations:

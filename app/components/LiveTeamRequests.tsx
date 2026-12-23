@@ -7,6 +7,7 @@ import {
   type LiveRequestAction, type LiveRequestOptions, type LiveRequestPage, type LiveRequestSummary,
   type LiveRequestTab, type LiveTeamRequest,
 } from '@/lib/live-client';
+import { indexLabels } from './LiveKnowledge';
 
 type LiveContext = { client: LiveClient; token: string };
 type RefreshContext = LiveContext & { revision: number; onRefresh: () => void };
@@ -45,11 +46,12 @@ export function LiveHandoff({ client, token, entry, options, onOpen, onRefresh }
   }, [editing]);
 
   const linked = options?.links.find(link => link.question_id === entry.id);
-  const routes = options?.routes ?? [];
+  const routes = (options?.routes ?? []).filter(candidate => !entry.route_id || candidate.id === entry.route_id);
   const route = routes.find(candidate => candidate.id === routeId) ?? (routes.length === 1 ? routes[0] : undefined);
   if (linked) return <button type="button" className="button secondary" onClick={() => onOpen(linked.request_id)}>
     Open request and latest reply <ArrowRight size={15} aria-hidden="true" />
   </button>;
+  if (entry.outcome === 'routed') return null;
   if (!routes.length) return options ? <p className="quiet-note">No verified receiving team is available for this question.</p> : null;
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -187,6 +189,7 @@ function ReplyReading({ reply }: { reply: LiveReplyVersion }) {
     <div className="live-reply-meta">
       <DateTime value={reply.created_at} />
       <span className={`tag ${reply.approval_status === 'approved' ? 'success' : 'neutral'}`}>{approvalLabels[reply.approval_status]}</span>
+      {reply.index_status && <span className="live-request-meta">{indexLabels[reply.index_status]}</span>}
     </div>
     {reply.approval && <p className="live-request-meta">
       Recorded <DateTime value={reply.approval.approved_at} /> for {reply.approval.sending_team} and {reply.approval.receiving_team} in the original project.

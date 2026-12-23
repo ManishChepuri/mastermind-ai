@@ -34,6 +34,12 @@ async def index_batch(database: httpx.AsyncClient, provider: httpx.AsyncClient, 
     report = IndexReport()
     for row in rows:
         source = KnowledgeSource.model_validate(row)
+        current = await rpc("knowledge_index_job_is_current", p_source=str(source.id), p_revision=source.revision)
+        if current is False:
+            report.no_longer_current += 1
+            continue
+        if current is not True:
+            raise ValueError("Invalid indexing eligibility response")
         try:
             async with asyncio.timeout(30):
                 await azure.index_source(provider, source)

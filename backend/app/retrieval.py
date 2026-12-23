@@ -20,7 +20,7 @@ MAX_SOURCES = 64
 MAX_EVIDENCE = 5
 CHUNK_SIZE = 1800
 CHUNK_OVERLAP = 280
-CHUNK_FORMAT = "paragraph-window-v1"
+CHUNK_FORMAT = "page-paragraph-window-v2"
 
 
 class KnowledgeSource(BaseModel):
@@ -31,7 +31,7 @@ class KnowledgeSource(BaseModel):
     content: str
     kind: Literal["policy", "document", "approved_answer"]
     owner: str
-    source_format: Literal["text", "markdown"]
+    source_format: Literal["text", "markdown", "pdf"]
     published_at: datetime
     version: int | None
     revision: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
@@ -55,7 +55,16 @@ def passages(content: str) -> list[Passage]:
 
 
 def chunks(content: str) -> list[Passage]:
-    """Bound by character count and prefer Markdown headings / paragraph boundaries."""
+    """Bound by character count and prefer pages, Markdown headings, and paragraph boundaries."""
+    result = []
+    offset = 0
+    for page in content.split("\f"):
+        result.extend(Passage(part.start + offset, part.end + offset, part.excerpt) for part in _page_chunks(page))
+        offset += len(page) + 1
+    return result
+
+
+def _page_chunks(content: str) -> list[Passage]:
     boundaries = [m.start() for m in re.finditer(r"(?m)^#{1,6}\s|\r?\n\s*\r?\n", content)]
     result = []
     start = 0
@@ -189,8 +198,8 @@ class AzureRetrieval:
 
     async def index_source(self, client: httpx.AsyncClient, source: KnowledgeSource):
         parts = chunks(source.content)
-        if not parts:
-            raise ValueError("Source has no readable text")
+        if not 1 <= len(parts) <= 24:
+            raise ValueError("Source has no readable text or exceeds the chunk budget")
         texts = ["\n\n".join(filter(None, (source.title, source.question, part.excerpt))) for part in parts]
         vectors = await self.embed(client, texts)
         records = [{"@search.action": "upload", "id": self.chunk_id(source, i), "source_key": source.key(),

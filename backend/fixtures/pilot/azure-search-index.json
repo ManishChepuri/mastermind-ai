@@ -1,0 +1,17 @@
+{
+  "name": "mastermind-pilot-v1",
+  "fields": [
+    { "name": "id", "type": "Edm.String", "key": true, "retrievable": true },
+    { "name": "organization_id", "type": "Edm.String", "filterable": true, "retrievable": false },
+    { "name": "project_id", "type": "Edm.String", "filterable": true, "retrievable": false },
+    { "name": "source_key", "type": "Edm.String", "filterable": true, "retrievable": false },
+    { "name": "profile", "type": "Edm.String", "filterable": true, "retrievable": false },
+    { "name": "text", "type": "Edm.String", "searchable": true, "retrievable": false },
+    { "name": "vector", "type": "Collection(Edm.Single)", "searchable": true, "retrievable": false,
+      "dimensions": 1536, "vectorSearchProfile": "mastermind-hybrid" }
+  ],
+  "vectorSearch": {
+    "algorithms": [{"name": "mastermind-hnsw", "kind": "hnsw", "hnswParameters": {"metric": "cosine"}}],
+    "profiles": [{"name": "mastermind-hybrid", "algorithm": "mastermind-hnsw"}]
+  }
+}
