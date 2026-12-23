@@ -43,7 +43,9 @@ Never expose or forward this local gateway, point the seed at a tunnel, or use i
 `pilot.env` and `accounts.json` are mode 0600 outside the checkout.
 Keep them private; the generated keys expire after seven days and account passwords are randomized on every seed.
 The seed uses a local service-role key to provision Auth accounts and memberships, but neither the browser nor the FastAPI runtime uses that key.
-No baseline reply, approval or Jira issue is seeded.
+The seed uses `psql` inside the verified task-owned Compose database to opt the Platform route into `mastermind_private.infrastructure_routes`.
+This does not expose that table or add Data API grants.
+No baseline reply, approval, Jira mapping or Jira issue is seeded.
 
 | Fictional account | Workspace access |
 | --- | --- |
@@ -51,6 +53,7 @@ No baseline reply, approval or Jira issue is seeded.
 | Priya Shah, Fraud Engineering | Can access the shared project, but not Alex’s private draft or personal question history. |
 | Jordan Lee, Security Architecture | Can review, reply and approve a configured Security handoff without access to its project. |
 | Morgan Reed, Security Architecture | Can review and reply, but cannot approve. |
+| Taylor Singh, Infrastructure Platform | Can receive and review Platform intake without an originating project grant or approval rights. |
 | Casey Brooks, Settlement Operations | Can work on **Settlement Reconciliation**, but cannot read the Fraud project, source, request or reply. |
 
 ## Native production smoke
@@ -60,8 +63,9 @@ No baseline reply, approval or Jira issue is seeded.
 ```
 
 Run this against a fresh seed, with no checkout-local `.env` overrides.
-It runs the native production build and starts native Next and FastAPI on loopback using only the necessary environment variables.
-It checks exact-origin preflight, disabled demo endpoints, independent sign-in, the live project picker, citation expansion, explicit handoff and reply, persisted history and request state after restarting FastAPI, approval, and outsider denial.
+It checks real Auth and identity reads before spending time on the build; a green GoTrue liveness request does not prove a working database connection.
+It then builds and starts native Next and FastAPI on loopback using only the necessary environment variables.
+The smoke exercises exact-origin CORS, disabled demo endpoints, independent sign-in, citation expansion, handoff and reply, persistence after restarting FastAPI, approval and withdrawal, reviewed Platform intake, and outsider denial.
 It uses four isolated Chrome profiles, with a separate account for each; it does not use the demo persona switcher or share Auth sessions.
 It also checks authorized and denied access directly through FastAPI and Supabase’s RLS-filtered Data API.
 Logs and Chrome profiles stay in the private pilot directory.
@@ -92,6 +96,7 @@ Keep no old profiles or password files in use after resetting; create new creden
 Never use a broad Docker prune, reset a shared Supabase instance, or point Compose at a shared project name.
 If Docker Desktop cannot mount recently rebased files, copy the committed `pilot/` and `supabase/migrations/` directories together into private scratch and use that copy for all Compose commands.
 Keep the Compose files and migrations at the same commit.
+Pass `--compose-file` to the seed if the Compose file is outside the checkout.
 
 ## Hosted topology and authority gates
 

@@ -3,7 +3,7 @@ services:
   db:
     image: public.ecr.aws/supabase/postgres:17.12.0.006
     # Source the init hook on the container filesystem, not on a host bind mount.
-    entrypoint: [sh, -ec, 'install -m 0644 /mastermind-init.sh /docker-entrypoint-initdb.d/zz-mastermind.sh; exec docker-entrypoint.sh postgres -D /etc/postgresql']
+    entrypoint: [sh, -ec, 'install -m 0644 /mastermind-init.sh /docker-entrypoint-initdb.d/zz-mastermind.sh; exec docker-entrypoint.sh postgres -D /etc/postgresql -c log_statement=none -c log_parameter_max_length=0']
     environment:
       POSTGRES_USER: supabase_admin
       POSTGRES_DB: postgres
@@ -30,6 +30,9 @@ services:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: '9999'
       GOTRUE_DB_DRIVER: postgres
+      # GoTrue otherwise closes idle connections and dials Postgres for every login.
+      GOTRUE_DB_MAX_POOL_SIZE: '4'
+      GOTRUE_DB_MAX_IDLE_POOL_SIZE: '4'
       GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${PILOT_AUTH_PASSWORD}@db:5432/postgres?sslmode=disable
       GOTRUE_SITE_URL: http://127.0.0.1:${PILOT_WEB_PORT:?set the local frontend port}
       GOTRUE_DISABLE_SIGNUP: 'true'
@@ -55,6 +58,7 @@ services:
       PGRST_DB_SCHEMAS: public
       PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
       PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_POOL: '4'
       PGRST_JWT_SECRET: ${PILOT_JWT_SECRET:?generate a private pilot env file}
       PGRST_LOG_LEVEL: warn
 

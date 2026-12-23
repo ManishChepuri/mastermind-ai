@@ -16,12 +16,14 @@ from uuid import uuid4
 
 import httpx
 
-from pilot_seed import DRAFT, FRAUD, PASSAGE, SOURCE, UNRELATED, loopback_origin
+from pilot_seed import DRAFT, FRAUD, PASSAGE, PLATFORM, SOURCE, UNRELATED, loopback_origin, read_env
 
 
 ROOT = Path(__file__).resolve().parents[1]
 API = ROOT / "backend"
 GAP = "What access does our VM need to read restricted transaction data?"
+INFRA_PURPOSE = "Run synthetic scoring load tests before release"
+PROJECTS_BY_ROLE = {"alex": {FRAUD, DRAFT}, "priya": {FRAUD}, "jordan": set(), "platform": set(), "outsider": {UNRELATED}}
 REPLY = ("Use a managed identity scoped to the dataset, obtain Data Governance and Security Architecture approval, "
          "use a private network, and log access.")
 
@@ -68,7 +70,7 @@ def require_free(port):
 def setup(stack):
     for source in (".env", ".env.local", ".env.production", ".env.production.local"):
         check(not (ROOT / source).exists(), f"Remove checkout-local {source} before running the isolated smoke.")
-    environment = dict(line.split("=", 1) for line in (stack / "pilot.env").read_text().splitlines())
+    environment = read_env(stack / "pilot.env")
     pilot = json.loads((stack / "accounts.json").read_text())
     supabase = str(loopback_origin(environment["SUPABASE_URL"])).rstrip("/")
     check(pilot["supabase_url"] == supabase, "Seed accounts are for a different Supabase origin.")
@@ -88,7 +90,20 @@ def setup(stack):
     return pilot, base_env, web_env, api_env, api_port, web_port, api, web, supabase, key
 
 
-def api_checks(client, api, web, supabase, key, pilot):
+def auth_preflight(client, supabase, key, pilot):
+    actors = {}
+    for role in PROJECTS_BY_ROLE:
+        sign_in = client.post(f"{supabase}/auth/v1/token", params={"grant_type": "password"},
+                              headers={"apikey": key}, json=pilot["accounts"][role])
+        check(sign_in.status_code == 200, f"Supabase Auth did not sign in {role} (HTTP {sign_in.status_code}).")
+        actors[role] = {"Authorization": f"Bearer {sign_in.json()['access_token']}"}
+        identity = client.get(f"{supabase}/auth/v1/user", headers={**actors[role], "apikey": key})
+        check(identity.status_code == 200, f"Supabase Auth could not read the new session for {role}.")
+    print("PASS isolated Auth preflight with real database-backed sign-in and identity reads", flush=True)
+    return actors
+
+
+def api_checks(client, api, web, supabase, key, pilot, actors):
     methods = {"Access-Control-Request-Method": "POST",
                "Access-Control-Request-Headers": "authorization,content-type,idempotency-key"}
     allowed = client.options(f"{api}/v1/ask", headers={**methods, "Origin": web})
@@ -103,12 +118,7 @@ def api_checks(client, api, web, supabase, key, pilot):
               "Native live runtime must not open demo workspaces.")
     check(client.get(f"{api}/v1/me/projects").status_code == 401, "FastAPI accepted an anonymous project read.")
 
-    actors = {}
-    for role, expected in (("alex", {FRAUD, DRAFT}), ("priya", {FRAUD}), ("jordan", set()), ("outsider", {UNRELATED})):
-        sign_in = client.post(f"{supabase}/auth/v1/token", params={"grant_type": "password"},
-                              headers={"apikey": key}, json=pilot["accounts"][role])
-        check(sign_in.status_code == 200, f"Supabase Auth did not sign in {role}.")
-        actors[role] = {"Authorization": f"Bearer {sign_in.json()['access_token']}"}
+    for role, expected in PROJECTS_BY_ROLE.items():
         visible = client.get(f"{api}/v1/me/projects", headers=actors[role])
         check(visible.status_code == 200 and {p["name"] for p in visible.json()["projects"]} == expected,
               f"Incorrect project audience for {role}.")
@@ -119,14 +129,14 @@ def api_checks(client, api, web, supabase, key, pilot):
         direct = client.get(f"{supabase}/rest/v1/{table}", headers={**actors["outsider"], "apikey": key},
                             params={"id": f"eq.{record}"})
         check(direct.status_code == 200 and direct.json() == [], f"Direct PostgREST read exposed {table}.")
-    print("PASS exact-origin preflight, live/demo isolation, real Auth and project/source RLS", flush=True)
-    return actors
+    print("PASS exact-origin preflight, live/demo isolation, and project/source RLS", flush=True)
 
 
 def browser_journey(stage, role, web, pilot, env, log):
     data = {"origin": web, "login": pilot["accounts"][role] if stage == role else None, "shared": FRAUD,
             "privateDraft": DRAFT, "unrelated": UNRELATED, "citation": SOURCE, "passage": PASSAGE,
-            "answerable": "Why do we need test and production environments?", "gap": GAP, "reply": REPLY}
+            "answerable": "Why do we need test and production environments?", "gap": GAP, "reply": REPLY,
+            "securityRoute": pilot["route"], "platform": PLATFORM, "infraPurpose": INFRA_PURPOSE}
     script = (ROOT / "scripts/pilot_browser.mjs").read_text() + f"\nawait journey({json.dumps(stage)}, {json.dumps(data)});\n"
     result = subprocess.run(["chrome-devtools-axi", "run"], input=script, text=True,
                             env=env, capture_output=True, timeout=180)
@@ -149,6 +159,8 @@ def run(stack, proof):
         "next": ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", str(web_port)],
         "api": [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(api_port), "--no-access-log"],
     }
+    with httpx.Client(timeout=20, trust_env=False) as client:
+        actors = auth_preflight(client, supabase, key, pilot)
     with (proof / "next-build.log").open("x") as log:
         subprocess.run(commands["build"], cwd=ROOT, env=web_env, stdout=log, stderr=subprocess.STDOUT,
                        timeout=300, check=True)
@@ -174,25 +186,38 @@ def run(stack, proof):
                 return serve(commands["api"], API, api_env, proof / "fastapi.log", client, f"{api}/v1/health")
 
             with api_server():
-                actors = api_checks(client, api, web, supabase, key, pilot)
+                api_checks(client, api, web, supabase, key, pilot, actors)
                 browser("alex", "alex")
                 browser("jordan", "jordan")
             # The reply and receipts must come from Supabase, not from FastAPI process memory.
             with api_server():
                 browser("alex-reload", "alex")
                 browser("jordan-approve", "jordan")
+                browser("alex-platform", "alex")
                 browser("priya", "priya")
+                browser("jordan-withdraw", "jordan")
                 browser("outsider", "outsider")
                 response = client.get(f"{api}/v1/projects/{pilot['projects']['shared']}/requests", headers=actors["alex"])
                 check(response.status_code == 200, "Could not verify persisted request count.")
                 requests = response.json()["requests"]
-                check(len(requests) == 1, "Expected exactly one internal request.")
-                path = f"{api}/v1/requests/{requests[0]['id']}"
-                visible = client.get(path, headers=actors["alex"])
-                check(visible.status_code == 200 and visible.json()["replies"][0]["body"] == REPLY,
-                      "The persisted expert reply did not match.")
-                check(client.get(path, headers=actors["outsider"]).status_code == 404,
-                      "Outsider could read a protected handoff or reply.")
+                by_kind = {item["kind"]: item for item in requests}
+                check(len(requests) == 2 and set(by_kind) == {"infrastructure", "question"},
+                      "Expected one internal question handoff and one Platform request.")
+                check(all(item["jira_status"] == "not_connected" and item["jira_url"] is None for item in requests),
+                      "The isolated pilot must not create Jira jobs or links.")
+                question, intake = (f"{api}/v1/requests/{by_kind[kind]['id']}" for kind in ("question", "infrastructure"))
+                visible = client.get(question, headers=actors["alex"])
+                check(visible.status_code == 200 and visible.json()["replies"][0]["body"] == REPLY
+                      and visible.json()["replies"][0]["approval_status"] == "withdrawn",
+                      "The persisted expert reply or its withdrawn approval did not match.")
+                received = client.get(intake, headers=actors["platform"])
+                check(received.status_code == 200 and received.json()["receiving_team"] == PLATFORM
+                      and received.json()["infrastructure"]["purpose"] == INFRA_PURPOSE
+                      and not received.json()["can_approve"], "Platform could not read its reviewed intake receipt safely.")
+                for path, roles in ((question, ("outsider", "platform")), (intake, ("outsider", "jordan"))):
+                    for role in roles:
+                        check(client.get(path, headers=actors[role]).status_code == 404,
+                              f"Account {role} could read a protected request outside its team.")
     finally:
         for role in used_browsers:
             subprocess.run(["chrome-devtools-axi", "stop"], env=browser_envs[role], capture_output=True, timeout=20)

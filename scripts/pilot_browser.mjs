@@ -21,6 +21,18 @@ async function button(label, scope = 'body') {
   await page.eval(`() => { const element = ${match}; if (!element) throw new Error('Button changed'); element.click(); }`);
 }
 
+async function choose(selector, value) {
+  const selected = await page.eval(`() => {
+    const field = document.querySelector(${JSON.stringify(selector)});
+    const value = ${JSON.stringify(value)};
+    if (!field || ![...field.options].some(option => option.value === value)) return false;
+    field.value = value;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }`);
+  assert(selected, 'Expected an available select option');
+}
+
 async function signIn(origin, login) {
   const result = await page.open(origin);
   if (result.status !== 200) throw new Error('Native Next page did not load');
@@ -48,7 +60,8 @@ function assert(condition, message) {
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- pilot_smoke.py appends the call.
 async function journey(stage, data) {
-  const { origin, login, shared, privateDraft, unrelated, citation, passage, answerable, gap, reply } = data;
+  const { origin, login, shared, privateDraft, unrelated, citation, passage, answerable, gap, reply,
+    securityRoute, platform, infraPurpose } = data;
   switch (stage) {
     case 'alex':
       await signIn(origin, login);
@@ -64,10 +77,15 @@ async function journey(stage, data) {
       await ask(gap);
       await waitFor(text('article h4', 'No matching evidence'), 'document evidence gap');
       await button('Send to a team');
+      await page.wait('.live-handoff textarea', 25_000);
+      const route = '.live-handoff select';
+      if (await page.eval(`() => Boolean(document.querySelector(${JSON.stringify(route)}))`)) {
+        await choose(route, securityRoute);
+      }
       await waitFor(text('.live-handoff strong', 'Security Architecture'), 'verified destination');
       await button('Send team request');
       await waitFor(text('main h2', gap), 'saved handoff');
-      await waitFor(text('dd', 'Not connected'), 'truthful Jira status');
+      await waitFor(text('.live-jira-delivery .tag', 'Not mapped'), 'truthful Jira status');
       return;
     case 'jordan':
       await signIn(origin, login);
@@ -92,6 +110,27 @@ async function journey(stage, data) {
     case 'jordan-approve':
       await button('Approve version 1');
       await waitFor(text('.tag', 'Approved for reuse'), 'version-specific approval');
+      return;
+    case 'alex-platform':
+      await button('Back to questions');
+      await button('Infrastructure request');
+      await waitFor(text('.live-intake-form .live-route strong', platform), 'opted-in Platform route');
+      await page.fill('.live-intake-form textarea[name="purpose"]', infraPurpose);
+      await choose('.live-intake-form select[name="network"]', 'Development isolated');
+      await choose('.live-intake-form select[name="classification"]', 'internal');
+      await button('Review request');
+      await waitFor(text('h1', 'Review infrastructure request'), 'reviewed infrastructure details');
+      await button('Edit details');
+      await page.fill('.live-intake-form input[name="cpu"]', '3');
+      await button('Review request');
+      await waitFor(text('.live-intake-facts dd', '3'), 'edited CPU count in review');
+      await button('Submit to Platform');
+      await waitFor(text('h1', 'Infrastructure request sent'), 'persisted Platform receipt');
+      await waitFor(includes('.live-intake-receipt p', 'Nothing has been provisioned'), 'no provisioning claim');
+      return;
+    case 'jordan-withdraw':
+      await button('Withdraw approval');
+      await waitFor(text('.tag', 'Approval withdrawn'), 'withdrawal recorded');
       return;
     case 'priya':
       await signIn(origin, login);

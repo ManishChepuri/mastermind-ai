@@ -34,9 +34,9 @@ Run the [native smoke and sandbox procedure](PILOT.md) on that revision before r
 | AT-10 | Partial simulated: provider error and invalid evidence checks. | Verify real provider failures and no spurious external effects; stale connector access is later connector scope. |
 | AT-11 | Jira feature branch has an outbox, reconciliation logic and provider simulations, but no real sandbox or webhook replay proof. | Repeat lost-response delivery against the authorized sandbox. Inbound connector/webhook sync is a later release. |
 | AT-12 | Partial local: scoped text, Markdown and text-based PDF ingestion and version/access tests. | The browser seed is not upload proof. Repeat file/version/delete tests against a hosted private file and index workflow. |
-| AT-13 | Infrastructure feature branch implements reviewed request persistence; no combined-main browser proof yet. | Verify validation, review/edit, one Platform receipt on retries and no provisioning. The persona demo does not qualify. |
+| AT-13 | The combined feature branch seeds an opted-in Platform route that the native smoke exercises with reviewed and edited fields. This is not combined-main proof. | Verify validation and duplicate submissions on the release revision, one receipt for Platform, and no resource provisioning. |
 | AT-14 | Partial local: desktop browser panels and reload after request/reply persistence. | Complete keyboard, focus, narrow-width and device coverage. |
-| AT-15 | Not verified for authenticated pilot. | Reconcile measured live activity, latency and reuse counts to committed events and verify provider degradation labels. No demo count qualifies. |
+| AT-15 | Combined feature branch exposes stored request, approval and Jira delivery events and provider state; complete live Insights not verified. | Reconcile latency and reuse counts to committed events and verify provider degradation labels. No demo count qualifies. |
 
 ## Release gates
 
