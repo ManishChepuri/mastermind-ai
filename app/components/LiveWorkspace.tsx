@@ -5,7 +5,8 @@ import { BadgeCheck, FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   createLiveClient, describeLiveError, LiveRequestError, openCitedPassage,
-  type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject, type LiveRequestOptions, type LiveRequestTab,
+  settleProjects, type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject, type LiveProjectsState,
+  type LiveRequestOptions, type LiveRequestTab,
 } from '@/lib/live-client';
 import LiveInfrastructure from './LiveInfrastructure';
 import { LiveProjectActivityView } from './LiveJira';
@@ -63,16 +64,16 @@ function SignIn({ client, brand }: BrandProps & { client: LiveClient }) {
 }
 
 function useLiveProjects(client: LiveClient, token: string) {
-  const [state, setState] = useState<{ projects: LiveProject[]; error: string } | null>(null);
+  const [state, setState] = useState<LiveProjectsState | null>(null);
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(value => value + 1);
 
   useEffect(() => {
     const controller = new AbortController();
     void client.listProjects(token, controller.signal).then(projects => {
-      if (!controller.signal.aborted) setState({ projects, error: '' });
+      if (!controller.signal.aborted) setState(previous => settleProjects(previous, { projects }));
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setState({ projects: [], error: describeLiveError(error) });
+      if (!controller.signal.aborted) setState(previous => settleProjects(previous, { error }));
     });
     return () => controller.abort();
   }, [client, token, revision]);
@@ -342,9 +343,12 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
       <div className="page-content live-content">
         {requestId ? <LiveRequestDetail key={requestId} {...shared} id={requestId} backLabel={backLabel} onBack={() => changeScreen(screen)} /> :
           screen === 'inbox' ? <LiveInbox {...shared} tab={inboxTab} onTabChange={setInboxTab} onOpen={openRequest} /> :
-          !state ? <p role="status">Loading your projects…</p> : state.error ?
+          !state ? <p role="status">Loading your projects…</p> : state.error && !state.projects.length ?
           <div className="panel live-empty"><h1>Projects could not load</h1><p role="alert">{state.error}</p>
-            <button type="button" className="button secondary" onClick={refresh}>Try again</button></div> : selected ? <>
+            <button type="button" className="button secondary" onClick={refresh}>Try again</button></div> : <>
+          {state.error && <p className="quiet-note" role="alert">Projects could not refresh. {state.error}{' '}
+            <button type="button" className="text-button" onClick={refresh}>Try again</button></p>}
+          {selected ? <>
           <div className="live-request-tabs live-project-tabs" role="group" aria-label="Project view">
             <button type="button" aria-pressed={screen === 'questions'} onClick={() => changeScreen('questions')}>Questions</button>
             <button type="button" aria-pressed={screen === 'knowledge'} onClick={() => changeScreen('knowledge')}>Knowledge</button>
@@ -369,6 +373,7 @@ function SignedIn({ client, session, brand, signOut }: BrandProps & { client: Li
             <p>{state.projects.length ? 'Select a project to ask a question and check its sources.' :
               'Ask a project owner to grant your account access, then refresh your projects.'}</p>
           </section>}
+          </>}
       </div>
     </main>
   </div>;

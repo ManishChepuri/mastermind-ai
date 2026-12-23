@@ -116,6 +116,14 @@ export function describeLiveError(error: unknown) {
   return 'The workspace could not complete the request. Try again.';
 }
 
+export type LiveProjectsState = { projects: LiveProject[]; error: string };
+
+export function settleProjects(previous: LiveProjectsState | null, result: { projects: LiveProject[] } | { error: unknown }): LiveProjectsState {
+  if ('projects' in result) return { projects: result.projects, error: '' };
+  const accessLost = result.error instanceof LiveRequestError && [401, 403, 404].includes(result.error.status);
+  return { projects: accessLost ? [] : previous?.projects ?? [], error: describeLiveError(result.error) };
+}
+
 export function createLiveClient() {
   const supabaseOrigin = trustedLiveOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
   const apiOrigin = trustedLiveOrigin(process.env.NEXT_PUBLIC_MASTERMIND_API_URL ?? '');
