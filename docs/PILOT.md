@@ -71,13 +71,18 @@ It also checks authorized and denied access directly through FastAPI and Supabas
 Logs and Chrome profiles stay in the private pilot directory.
 The automated browser scenarios are desktop coverage, not an accessibility certification.
 
-For separate API authorization and provider-contract tests using the same dedicated stack:
+Run API authorization and provider-contract tests on a *separate, unseeded* Compose project with the same migrations.
+The simulated Azure worker indexes the entire test database, so a seeded pilot would add an unrelated index job to that test.
+Choose another free port range and start the stack without running `pilot_seed.py`:
 
 ```sh
+PILOT_TEST_DIR="$(mktemp -d)"
+"$PILOT_PY" scripts/pilot_env.py "$PILOT_TEST_DIR" --port-base 27762
 (
-  set -a
-  . "$PILOT_DIR/pilot.env"
+  set -ea
+  . "$PILOT_TEST_DIR/pilot.env"
   set +a
+  docker compose --env-file "$PILOT_TEST_DIR/pilot.env" -f pilot/compose.yaml up -d --wait --wait-timeout 180
   export RUN_SUPABASE_INTEGRATION=1
   (cd backend && "$PILOT_PY" -m pytest -q)
 )
