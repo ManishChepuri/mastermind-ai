@@ -87,7 +87,7 @@ def extractive_pick(question: str, evidence: list[Passage]) -> int | None:
     """Legacy offline smoke-test selector; not the pilot semantic path."""
     def terms(text: str) -> set[str]:
         return {t for t in re.findall(r"\w+", text.lower()) if len(t) > 2} - {
-            "can", "could", "does", "how", "the", "what", "when", "where", "which", "who", "would", "you",
+            "can", "could", "does", "how", "the", "what", "when", "where", "which", "who", "why", "would", "you",
         }
     keywords = terms(question)
     return next((i for i, p in enumerate(evidence) if keywords and keywords <= terms(p.excerpt)), None)

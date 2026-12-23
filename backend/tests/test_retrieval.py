@@ -19,6 +19,12 @@ def test_passages_match_canonical_content_offsets():
     assert extractive_pick("Restart the sensor", []) is None
 
 
+def test_environment_question_matches_its_explanation_without_the_word_why():
+    evidence = passages("We need separate test and production environments so engineers can validate changes before release.")
+    assert extractive_pick("Why do we need test and production environments?", evidence) == 0
+    assert extractive_pick("Why?", evidence) is None
+
+
 def test_invalid_document_does_not_echo_input_and_ask_requires_identity():
     with TestClient(app) as client:
         document = {"project_id": str(uuid4()), "title": " ", "content": "synthetic private marker"}
