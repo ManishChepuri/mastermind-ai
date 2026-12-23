@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { people, teams, integrationCatalog } from '@/lib/data';
-import { repository } from '@/lib/repository';
+import { getDemoRepository } from '@/lib/repository';
 import { applyAction, canSeeProject, clean, eligibleKnowledge, parseAction, visibleState, type Resolution } from '@/lib/engine';
 import { getQuestionProvider, ProviderConfigurationError } from '@/lib/providers';
 import type { Action } from '@/lib/types';
@@ -10,7 +10,8 @@ function response(data:unknown,id:string,status=200){const r=NextResponse.json(d
 function sessionId(req:NextRequest){const existing=req.cookies.get(cookie)?.value;return existing&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(existing)?existing:crypto.randomUUID();}
 function demoUnavailable(){return NextResponse.json({error:'Not found.'},{status:404,headers:{'Cache-Control':'no-store'}});}
 export async function GET(req:NextRequest){
- if(process.env.NEXT_PUBLIC_MASTERMIND_MODE==='live')return demoUnavailable();
+ const repository=getDemoRepository();
+ if(process.env.NEXT_PUBLIC_MASTERMIND_MODE==='live'||!repository)return demoUnavailable();
  const id=sessionId(req);
  try {let record=await repository.load(id);if(!record){await repository.create(id);record=await repository.load(id);}if(!record)throw new Error('Workspace could not be opened.');
  const person=people.find(p=>p.id===req.nextUrl.searchParams.get('user'))??people[0];
@@ -18,7 +19,8 @@ export async function GET(req:NextRequest){
  }catch{return response({error:'Workspace storage is unavailable. Please retry.'},id,503);}
 }
 export async function POST(req:NextRequest){
- if(process.env.NEXT_PUBLIC_MASTERMIND_MODE==='live')return demoUnavailable();
+ const repository=getDemoRepository();
+ if(process.env.NEXT_PUBLIC_MASTERMIND_MODE==='live'||!repository)return demoUnavailable();
  const id=sessionId(req);const origin=req.headers.get('origin');
  if(origin && origin!==req.nextUrl.origin)return response({error:'Cross-origin requests are not allowed.'},id,403);
  let a:Action;
