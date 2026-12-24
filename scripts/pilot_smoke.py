@@ -123,6 +123,7 @@ def api_checks(client, api, web, supabase, key, pilot, actors):
         response = client.request(method, f"{web}/api/workspace")
         check(response.status_code == 404 and "set-cookie" not in response.headers,
               "Native live runtime must not open demo workspaces.")
+    check(client.get(f"{web}/demo").status_code == 404, "Native live runtime must not serve the simulated visitor demo.")
     check(client.get(f"{api}/v1/me/projects").status_code == 401, "FastAPI accepted an anonymous project read.")
 
     for role, expected in PROJECTS_BY_ROLE.items():
