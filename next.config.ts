@@ -1,8 +1,10 @@
 import type { NextConfig } from 'next';
-import { validateNativePilotEnvironment } from './lib/live-config';
+import { validateNativeEnvironment } from './lib/live-config';
 
-validateNativePilotEnvironment(process.env);
+validateNativeEnvironment(process.env);
 
-const nextConfig: NextConfig = {};
+const nextConfig: NextConfig = process.env.NEXT_PUBLIC_MASTERMIND_MODE === 'demo'
+  ? { redirects: async () => [{ source: '/', destination: '/demo', permanent: false }] }
+  : {};
 
 export default nextConfig;

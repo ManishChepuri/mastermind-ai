@@ -117,7 +117,8 @@ No deployment, linking, account provisioning or hosted secret changes are done b
 **Next build settings:** Next.js framework preset, repository root, Node 22.x or another Vercel-supported major that meets the package minimum, `npm ci` with build dependencies, and `npm run build:next`.
 Do not use the repository’s Worker commands `npm run build` or `npm start` for this project.
 Native live builds reject a missing or invalid public key before bundling.
-Expose Vercel’s system environment variables on the approved project so `VERCEL=1` also requires live mode and rejects non-HTTPS or loopback service origins.
+Use `live` on the pilot project, not the `demo` mode intended for a separate public site.
+Expose Vercel’s system environment variables so `VERCEL=1` requires a recognized mode and non-loopback HTTPS service origins in live builds.
 The following four values are public and fixed into the compiled client, so changing an origin requires a rebuilt deployment:
 
 | Web environment variable | Intended value |

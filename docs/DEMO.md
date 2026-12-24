@@ -28,7 +28,8 @@ The Alex and Priya shortcuts fill the question without sending it.
 - **Infrastructure request** lets you review and simulate a Platform handoff.
   Nothing is provisioned, and no ticket or message is sent outside the browser.
 - Demo actions don't call a backend, a provider, or a hosted database.
-  The page still needs to be served, and the shared styling may fetch public Google Fonts.
+  The explicit public demo build serves its assets from the same site and uses system fonts.
+  The other builds may fetch public Google Fonts.
   There's no per-action provider cost; hosting has not been set up or priced as part of this change.
 
 ## Where work is saved
@@ -57,17 +58,31 @@ npm exec -- next dev --hostname 127.0.0.1 --port 3000
 Open <http://127.0.0.1:3000/demo>.
 The visitor route requires no API URL, credentials, database migration, or provider configuration.
 
+## Public demo build settings for Vercel
+
+Use a separate project from the authenticated pilot.
+Keep the pilot set to `live`; its service configuration is unchanged.
+
+- Framework preset: **Next.js**.
+- Root directory: repository root.
+- Node.js version: **24.x**.
+- Install command: `npm ci` with build dependencies.
+- Build command: `npm run build:next`.
+- Output directory: use the Next.js preset default.
+- Environment: set `NEXT_PUBLIC_MASTERMIND_MODE=demo` at build time and expose Vercel's system environment variables so `VERCEL=1` enforces a mode choice.
+
+Do not add Supabase, FastAPI, Azure, Jira, or Cloudflare settings to this project.
+Do not use `npm run build` or `npm start`; those commands belong to the legacy Worker.
+The explicit demo mode redirects `/` to `/demo` and does not expose the legacy workspace API.
+Confirm the intended project, release path, and hosting limits before linking or deploying.
+
 ## Verify two profiles locally
 
-Run the native production build and server below to include the live sign-in entry in the check.
-Use only the loopback placeholders shown; don't enter credentials or start the pilot backend for this visitor check.
-In a fresh checkout without a local `.env` override:
+In a fresh checkout with dependencies installed and no local `.env` overrides, build and preview without any service settings.
+Set `VERCEL=1` locally to exercise the hosted build guard:
 
 ```sh
-export NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_MASTERMIND_MODE=live
-export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:31943
-export NEXT_PUBLIC_MASTERMIND_API_URL=http://127.0.0.1:31944
-export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_local_placeholder
+export VERCEL=1 NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_MASTERMIND_MODE=demo
 npm run build:next
 npm run start:next -- --hostname 127.0.0.1 --port 31941
 ```
@@ -78,13 +93,16 @@ Use fresh directories so both profiles start empty:
 ```sh
 VISITOR_PROOF="$(mktemp -d)"
 visitor_stage() {
-  { cat tests/visitor-browser.mjs; printf '\nawait visitorJourney("%s", "http://127.0.0.1:31941");\n' "$2"; } |
+  { cat tests/visitor-browser.mjs; printf '\nawait visitorJourney("%s", "http://127.0.0.1:31941", "demo");\n' "$2"; } |
     CHROME_DEVTOOLS_AXI_SESSION="visitor-$(basename "$VISITOR_PROOF")-$1" \
     CHROME_DEVTOOLS_AXI_USER_DATA_DIR="$VISITOR_PROOF/$1" chrome-devtools-axi run
 }
 visitor_stage a a-start && visitor_stage b b-independent && visitor_stage a a-revisit
 ```
 
-The check opens the demo from live sign-in, exercises all three roles, and verifies a second profile can't see or alter the first profile's work.
-It also checks that withdrawal keeps the original reply but stops future reuse, and that demo interactions don't make fetch or XHR calls.
+The check opens the demo from `/`, exercises all three roles, and verifies a second profile can't see or alter the first profile's work.
+It checks that withdrawal keeps the original reply but stops future reuse, and that the demo makes no fetch, XHR, or third-party resource requests.
+To exercise the pilot's demo link instead of the redirect, run against a local live build.
+Pass its origin and `"live"` as the second and third arguments to `visitorJourney`.
+See the [pilot runbook](PILOT.md) for local pilot setup.
 Stop the two Chrome sessions and the local Next server when finished.
