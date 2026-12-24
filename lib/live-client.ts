@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { isSupabasePublicKey, trustedLiveOrigin } from './live-config';
+import { pilotEntryPath, pilotSession, pilotSessionMarker, type PilotRole } from './pilot-entry';
 
 const project = z.object({ id: z.string().uuid(), name: z.string(), external_reference: z.string().nullable(),
   visibility: z.enum(['private', 'shared']), can_ingest: z.boolean() });
@@ -104,6 +105,8 @@ export function describeLiveError(error: unknown) {
     if (error.code === 'pdf_too_large' || error.code === 'source_too_large') return 'Choose a PDF under 256 KiB with up to 12 pages and 8,000 extracted characters.';
     if (error.code === 'invalid_pdf' || error.code === 'pdf_invalid') return 'Choose a readable, text-based PDF.';
     if (error.code === 'sensitive_text') return 'Remove possible credentials or sensitive numbers before sharing.';
+    if (error.code === 'pilot_daily_limit') return 'The pilot has reached a daily limit for this action. Try again tomorrow (UTC).';
+    if (error.code === 'pilot_reset') return 'The pilot is resetting its fictional data. Try again shortly.';
     if (error.code === 'jira_not_mapped') return 'This request has no Jira destination.';
     if (error.code === 'jira_destination_changed') return 'The saved Jira destination is no longer eligible. Ask a workspace operator to check the mapping.';
     if (error.code === 'handoff_conflict') return 'This question already has a handoff. Refresh your history to open it.';
@@ -134,13 +137,7 @@ export function createLiveClient() {
     global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error', cache: 'no-store' }) },
   }).auth;
 
-  async function request(path: string, token: string, signal: AbortSignal, body?: object, key?: string) {
-    const response = await fetch(`${apiOrigin}${path}`, {
-      method: body ? 'POST' : 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store', signal,
-      headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(key ? { 'Idempotency-Key': key } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+  async function result(response: Response) {
     if (!response.ok) {
       const problem = z.object({ error: z.object({ code: z.string() }) }).safeParse(await response.json().catch(() => null));
       throw new LiveRequestError(response.status, problem.success ? problem.data.error.code : undefined);
@@ -148,8 +145,27 @@ export function createLiveClient() {
     return response.json();
   }
 
+  function request(path: string, token: string, signal: AbortSignal, body?: object, key?: string) {
+    const visitor = token === pilotSessionMarker;
+    return fetch(`${visitor ? pilotEntryPath : apiOrigin}${path}`, {
+      method: body ? 'POST' : 'GET', credentials: visitor ? 'same-origin' : 'omit', redirect: 'error', cache: 'no-store', signal,
+      headers: { ...(visitor ? {} : { Authorization: `Bearer ${token}` }), ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(key ? { 'Idempotency-Key': key } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(result);
+  }
+
+  async function visitor(method: 'GET' | 'POST' | 'DELETE', role?: PilotRole, signal?: AbortSignal) {
+    const response = await fetch(pilotEntryPath, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      ...(role ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) } : {}) });
+    return pilotSession.parse(await result(response)).visitor;
+  }
+
   return {
     auth,
+    readVisitor: (signal: AbortSignal) => visitor('GET', undefined, signal),
+    tryAs: (role: PilotRole) => visitor('POST', role),
+    signOutVisitor: () => visitor('DELETE'),
     async listProjects(token: string, signal: AbortSignal) {
       return z.object({ projects: z.array(project) }).parse(await request('/v1/me/projects', token, signal)).projects;
     },

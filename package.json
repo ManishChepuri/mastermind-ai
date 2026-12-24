@@ -15,7 +15,7 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "esbuild tests/engine.test.ts tests/client.test.ts --bundle --platform=node --format=esm --outdir=.sites-runtime --out-extension:.js=.mjs && node --test .sites-runtime/engine.test.mjs .sites-runtime/client.test.mjs"
+    "test": "esbuild tests/engine.test.ts tests/client.test.ts --bundle --platform=node --format=esm --outdir=.sites-runtime --out-extension:.js=.mjs && esbuild tests/pilot-entry.test.ts --bundle --platform=node --format=cjs --external:next --outfile=.sites-runtime/pilot-entry.test.cjs && node --test .sites-runtime/engine.test.mjs .sites-runtime/client.test.mjs .sites-runtime/pilot-entry.test.cjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

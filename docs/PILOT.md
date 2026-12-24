@@ -3,6 +3,7 @@
 The authenticated pilot uses native Next.js for the web UI, FastAPI for live commands, and Supabase Auth and Postgres for identities, access control and persistence.
 The live sign-in at `/` links to `/demo`, a separate visitor workspace with fictional personas and browser-only state.
 Visitor roles do not sign anyone in or grant pilot access.
+A dedicated connected pilot can separately opt in to [shared fictional sign-in with limits and a nightly reset](PUBLIC_PILOT.md).
 
 The original Sites demo stays on Vinext/Cloudflare Workers with D1.
 A native Next build does not include the D1 adapter: `/api/workspace` returns 404 under native Next and in live mode on a Worker.

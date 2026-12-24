@@ -2,13 +2,14 @@
 
 import type { Session } from '@supabase/supabase-js';
 import Link from 'next/link';
-import { BadgeCheck, FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send } from 'lucide-react';
+import { ArrowRight, BadgeCheck, FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   createLiveClient, describeLiveError, LiveRequestError, openCitedPassage,
   settleProjects, type LiveAnswer, type LiveCitation, type LiveClient, type LiveProject, type LiveProjectsState,
   type LiveRequestOptions, type LiveRequestTab,
 } from '@/lib/live-client';
+import { pilotPersonas, pilotRoles, pilotSessionMarker, publicPilotEnabled, type PilotIdentity, type PilotRole } from '@/lib/pilot-entry';
 import LiveInfrastructure from './LiveInfrastructure';
 import { LiveProjectActivityView } from './LiveJira';
 import LiveKnowledge, { sourceKinds } from './LiveKnowledge';
@@ -25,26 +26,47 @@ function Entry({ brand, children }: BrandProps & { children: ReactNode }) {
   return <main className="live-entry"><div className="live-entry-brand"><Brand brand={brand} /></div>{children}</main>;
 }
 
-function SignIn({ client, brand }: BrandProps & { client: LiveClient }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+function SignIn({ client, brand, onVisitor }: BrandProps & { client: LiveClient; onVisitor: (visitor: PilotIdentity) => void }) {
+  const [busy, setBusy] = useState<PilotRole | 'account' | null>(null);
+  const [problem, setProblem] = useState<{ area: 'pilot' | 'account'; text: string } | null>(null);
+  const pending = useRef(false);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (pending.current) return;
     const fields = new FormData(event.currentTarget);
-    setBusy(true);
-    setError('');
+    pending.current = true;
+    setBusy('account');
+    setProblem(null);
     try {
-      const { error: failure } = await client.auth.signInWithPassword({
+      const { error } = await client.auth.signInWithPassword({
         email: String(fields.get('email') ?? '').trim(), password: String(fields.get('password') ?? ''),
       });
-      if (failure) setError(failure.status === 429 ? 'Too many attempts. Wait and try again.' :
-        failure.status === 400 ? 'The email or password did not match. Try again.' : 'Sign-in is unavailable. Try again.');
+      if (error) setProblem({ area: 'account', text: error.status === 429 ? 'Too many attempts. Wait and try again.' :
+        error.status === 400 ? 'The email or password did not match. Try again.' : 'Sign-in is unavailable. Try again.' });
     } catch {
-      setError('Sign-in is unavailable. Try again.');
+      setProblem({ area: 'account', text: 'Sign-in is unavailable. Try again.' });
     } finally {
-      setBusy(false);
+      pending.current = false;
+      setBusy(null);
+    }
+  }
+
+  async function tryAs(role: PilotRole) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(role);
+    setProblem(null);
+    try {
+      const visitor = await client.tryAs(role);
+      if (!visitor || visitor.role !== role) throw new Error('Pilot sign-in did not return the selected role');
+      onVisitor(visitor);
+    } catch (error) {
+      setProblem({ area: 'pilot', text: error instanceof LiveRequestError && error.status === 429 ?
+        'Too many sign-in attempts. Wait a minute and try again.' : 'The connected pilot is unavailable. Try again shortly.' });
+    } finally {
+      pending.current = false;
+      setBusy(null);
     }
   }
 
@@ -52,13 +74,27 @@ function SignIn({ client, brand }: BrandProps & { client: LiveClient }) {
     <section className="panel live-sign-in" aria-labelledby="sign-in-title">
       <h1 id="sign-in-title">Sign in to your workspace</h1>
       <p>Ask questions in your projects and follow replies in the team inbox.</p>
+      {publicPilotEnabled && <section className="live-pilot-entry" aria-labelledby="pilot-entry-title">
+        <h2 id="pilot-entry-title">Explore the connected pilot</h2>
+        <p>Activity is shared and resets nightly. Use fictional data only.</p>
+        <div className="live-pilot-roles">
+          {pilotRoles.map(role => <button key={role} type="button" className="button secondary live-pilot-role"
+            onClick={() => void tryAs(role)} disabled={busy !== null}>
+            <span>{busy === role ? `Opening ${pilotPersonas[role].name}…` : `Try as ${pilotPersonas[role].name}`}</span>
+            <small>{pilotPersonas[role].focus}</small>
+            <ArrowRight size={16} aria-hidden="true" />
+          </button>)}
+        </div>
+        {problem?.area === 'pilot' && <p className="live-error" role="alert">{problem.text}</p>}
+        {busy && busy !== 'account' && <span className="sr-only" role="status">Opening the fictional workspace</span>}
+      </section>}
       <form className="live-form" onSubmit={signIn}>
         <label htmlFor="live-email">Email</label>
-        <input id="live-email" name="email" type="email" autoComplete="username" required disabled={busy} />
+        <input id="live-email" name="email" type="email" autoComplete="username" required disabled={busy !== null} />
         <label htmlFor="live-password">Password</label>
-        <input id="live-password" name="password" type="password" autoComplete="current-password" required disabled={busy} />
-        {error && <p className="live-error" role="alert">{error}</p>}
-        <button type="submit" className="button primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <input id="live-password" name="password" type="password" autoComplete="current-password" required disabled={busy !== null} />
+        {problem?.area === 'account' && <p className="live-error" role="alert">{problem.text}</p>}
+        <button type="submit" className="button primary" disabled={busy !== null}>{busy === 'account' ? 'Signing in…' : 'Sign in'}</button>
       </form>
       <p className="live-demo-link">Just exploring? <Link href="/demo" prefetch={false}>Try the visitor demo</Link> without an account.</p>
     </section>
@@ -304,7 +340,9 @@ function setRequestLocation(id: string | null) {
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
 }
 
-function SignedIn({ client, session, brand, signOut }: BrandProps & { client: LiveClient; session: Session; signOut: () => void }) {
+type WorkspaceSession = { access_token: string; user: { id: string; email?: string } };
+
+function SignedIn({ client, session, brand, signOut }: BrandProps & { client: LiveClient; session: WorkspaceSession; signOut: () => void }) {
   const { state, refresh, revision } = useLiveProjects(client, session.access_token);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [screen, setScreen] = useState<'questions' | 'requests' | 'knowledge' | 'inbox' | 'infrastructure' | 'activity'>(
@@ -394,12 +432,17 @@ function workspaceClient() {
 export default function LiveWorkspace({ brand }: BrandProps) {
   const [client] = useState(workspaceClient);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [visitor, setVisitor] = useState<PilotIdentity | null | undefined>(publicPilotEnabled ? undefined : null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   useEffect(() => {
     if (!client) return;
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, active) => setSession(active));
-    return () => subscription.unsubscribe();
+    const controller = new AbortController();
+    if (publicPilotEnabled) void client.readVisitor(controller.signal).catch(() => null).then(active => {
+      if (!controller.signal.aborted) setVisitor(active);
+    });
+    return () => { subscription.unsubscribe(); controller.abort(); };
   }, [client]);
 
   async function signOut() {
@@ -407,9 +450,15 @@ export default function LiveWorkspace({ brand }: BrandProps) {
     setSigningOut(true);
     setSignOutError('');
     try {
-      const { error } = await client.auth.signOut({ scope: 'local' });
-      if (error) setSignOutError('Couldn’t sign out. Try again.');
-      else setSession(null);
+      if (visitor) {
+        await client.signOutVisitor();
+        setVisitor(null);
+      }
+      if (session) {
+        const { error } = await client.auth.signOut({ scope: 'local' });
+        if (error) throw error;
+        setSession(null);
+      }
     } catch {
       setSignOutError('Couldn’t sign out. Try again.');
     } finally {
@@ -419,9 +468,11 @@ export default function LiveWorkspace({ brand }: BrandProps) {
 
   if (!client) return <Entry brand={brand}><h1>Workspace unavailable</h1><p>The live workspace is not configured.</p></Entry>;
   if (signingOut) return <Entry brand={brand}><p role="status">Signing out…</p></Entry>;
-  if (signOutError && session) return <Entry brand={brand}><p className="live-error" role="alert">{signOutError}</p>
+  if (signOutError && (session || visitor)) return <Entry brand={brand}><p className="live-error" role="alert">{signOutError}</p>
     <button className="button primary" type="button" onClick={() => void signOut()}>Retry sign out</button></Entry>;
-  if (session === undefined) return <Entry brand={brand}><p role="status">Checking your session…</p></Entry>;
-  if (!session) return <SignIn client={client} brand={brand} />;
-  return <SignedIn key={session.user.id} client={client} session={session} brand={brand} signOut={() => void signOut()} />;
+  if (session === undefined || (!session && visitor === undefined)) return <Entry brand={brand}><p role="status">Checking your session…</p></Entry>;
+  const active = session ?? (visitor ? { access_token: pilotSessionMarker,
+    user: { id: visitor.id, email: `${pilotPersonas[visitor.role].name} · Fictional pilot` } } : null);
+  if (!active) return <SignIn client={client} brand={brand} onVisitor={setVisitor} />;
+  return <SignedIn key={`${active.user.id}:${visitor ? 'visitor' : 'account'}`} client={client} session={active} brand={brand} signOut={() => void signOut()} />;
 }

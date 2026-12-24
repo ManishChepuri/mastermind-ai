@@ -184,8 +184,9 @@ class AzureRetrieval:
                 if not url.host.endswith(suffix) or url.port is not None:
                     raise ValueError("Entra mode requires public Azure service origins")
             search_key = openai_key = ""
-            mode = "azure-cli" if indexing else "managed-identity"
-            if indexing:
+            operator_cli = indexing and os.getenv("MASTERMIND_INDEX_MANAGED_IDENTITY") != "1"
+            mode = "azure-cli" if operator_cli else "managed-identity"
+            if operator_cli:
                 subscription = str(UUID(required("AZURE_SUBSCRIPTION_ID")))
         else:
             raise ValueError("Invalid Azure authentication mode")

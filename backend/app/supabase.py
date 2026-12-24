@@ -23,6 +23,19 @@ def unavailable():
     return ServiceError(503, "dependency_unavailable", "The project service is unavailable.", True)
 
 
+def check_pilot_admission(response: httpx.Response) -> None:
+    if response.status_code not in (429, 503):
+        return
+    try:
+        code = response.json().get("message")
+    except (ValueError, AttributeError):
+        return
+    if response.status_code == 429 and code == "pilot_daily_limit":
+        raise ServiceError(429, code, "This action has reached its daily pilot limit (UTC).")
+    if response.status_code == 503 and code == "pilot_reset":
+        raise ServiceError(503, code, "The fictional pilot is resetting. Try again shortly.", True)
+
+
 def trusted_origin(value: str, *, allow_loopback: bool = False) -> str:
     url = httpx.URL(value)
     if (not url.host or url.userinfo or url.fragment or url.query or url.path not in ("", "/")
@@ -56,6 +69,7 @@ class SupabaseSession:
             raise unauthorized()
         if response.status_code == 403:
             raise ServiceError(404, "not_found", "Project not found.")
+        check_pilot_admission(response)
         if response.status_code != 200:
             raise unavailable()
         return response.json()
@@ -73,6 +87,7 @@ class SupabaseSession:
             raise ServiceError(403, "forbidden", "Only the project creator can ingest a document.")
         if response.status_code == 409 and response.json().get("code") == "23505":
             raise ServiceError(409, "document_exists", "The project already has this document.")
+        check_pilot_admission(response)
         if response.status_code != 201:
             raise unavailable()
         [row] = response.json()

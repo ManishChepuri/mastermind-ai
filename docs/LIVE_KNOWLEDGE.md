@@ -42,6 +42,7 @@ For an Azure public cloud sandbox with index-scoped roles, set `MASTERMIND_AZURE
 In Azure Container Apps, give FastAPI a system-assigned managed identity, **Search Index Data Reader** scoped to the pilot index, and **Cognitive Services OpenAI User** scoped to the pilot OpenAI resource.
 Keep the identity's token endpoint and header set by Container Apps; do not copy them or set API keys as a fallback.
 Run the worker from a trusted operator shell with an existing Azure CLI sign-in, `AZURE_SUBSCRIPTION_ID` set to the intended subscription UUID, **Search Index Data Contributor** scoped to the pilot index, and **Cognitive Services OpenAI User** scoped to the pilot OpenAI resource.
+A scheduled Container Apps indexing worker can set `MASTERMIND_INDEX_MANAGED_IDENTITY=1` and use a separate managed identity with those same index-scoped write permissions.
 Never grant FastAPI the worker's index permissions.
 
 For an approved key-based sandbox, `MASTERMIND_AZURE_AUTH=api-key` uses a Search query key for FastAPI, a separate write-capable Search key for the worker, and an OpenAI API key.

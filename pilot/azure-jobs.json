@@ -1,0 +1,85 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": { "type": "string" },
+    "location": { "type": "string" },
+    "image": { "type": "string" },
+    "supabaseUrl": { "type": "string" },
+    "supabaseWorkerKey": { "type": "secureString" },
+    "pilotOrganization": { "type": "string" },
+    "searchEndpoint": { "type": "string" },
+    "searchIndex": { "type": "string" },
+    "openaiEndpoint": { "type": "string" },
+    "embeddingDeployment": { "type": "string" },
+    "embeddingVersion": { "type": "string" },
+    "jiraEnabled": { "type": "bool", "defaultValue": false },
+    "jiraOrigin": { "type": "string", "defaultValue": "" },
+    "jiraProject": { "type": "string", "defaultValue": "" },
+    "jiraEmail": { "type": "secureString", "defaultValue": "" },
+    "jiraToken": { "type": "secureString", "defaultValue": "" },
+    "workspaceOrigin": { "type": "string", "defaultValue": "" },
+    "activateSchedules": { "type": "bool", "defaultValue": false }
+  },
+  "variables": {
+    "jobs": [
+      { "name": "mastermind-pilot-tick", "cron": "*/5 * * * *", "args": ["-m", "app.pilot_maintenance", "--tick"], "retries": 0 },
+      { "name": "mastermind-pilot-reset", "cron": "0 5 * * *", "args": ["-m", "app.pilot_maintenance"], "retries": 2 }
+    ],
+    "supabaseEnv": [
+      { "name": "SUPABASE_URL", "value": "[parameters('supabaseUrl')]" },
+      { "name": "MASTERMIND_INDEX_SUPABASE_SERVICE_ROLE_KEY", "secretRef": "supabase-worker-key" },
+      { "name": "MASTERMIND_PILOT_ORGANIZATION_ID", "value": "[parameters('pilotOrganization')]" },
+      { "name": "MASTERMIND_INDEX_MANAGED_IDENTITY", "value": "1" },
+      { "name": "MASTERMIND_AZURE_AUTH", "value": "entra" },
+      { "name": "AZURE_SEARCH_ENDPOINT", "value": "[parameters('searchEndpoint')]" },
+      { "name": "AZURE_SEARCH_INDEX", "value": "[parameters('searchIndex')]" },
+      { "name": "AZURE_OPENAI_ENDPOINT", "value": "[parameters('openaiEndpoint')]" },
+      { "name": "AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "value": "[parameters('embeddingDeployment')]" },
+      { "name": "AZURE_OPENAI_EMBEDDING_VERSION", "value": "[parameters('embeddingVersion')]" },
+      { "name": "AZURE_OPENAI_EMBEDDING_DIMENSIONS", "value": "1536" }
+    ],
+    "jiraEnv": [
+      { "name": "MASTERMIND_JIRA_MODE", "value": "sandbox" },
+      { "name": "MASTERMIND_JIRA_WORKSPACE_ORIGIN", "value": "[parameters('workspaceOrigin')]" },
+      { "name": "JIRA_PROJECT_KEY", "value": "[parameters('jiraProject')]" },
+      { "name": "JIRA_BASE_URL", "value": "[parameters('jiraOrigin')]" },
+      { "name": "JIRA_EMAIL", "secretRef": "jira-email" },
+      { "name": "JIRA_API_TOKEN", "secretRef": "jira-token" }
+    ]
+  },
+  "resources": [
+    {
+      "copy": { "name": "job", "count": "[length(variables('jobs'))]" },
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "[variables('jobs')[copyIndex()].name]",
+      "location": "[parameters('location')]",
+      "identity": { "type": "SystemAssigned" },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
+        "workloadProfileName": "Consumption",
+        "configuration": {
+          "replicaTimeout": 240,
+          "replicaRetryLimit": "[variables('jobs')[copyIndex()].retries]",
+          "triggerType": "[if(parameters('activateSchedules'), 'Schedule', 'Manual')]",
+          "scheduleTriggerConfig": "[if(parameters('activateSchedules'), createObject('cronExpression', variables('jobs')[copyIndex()].cron, 'parallelism', 1, 'replicaCompletionCount', 1), json('null'))]",
+          "manualTriggerConfig": "[if(parameters('activateSchedules'), json('null'), createObject('parallelism', 1, 'replicaCompletionCount', 1))]",
+          "secrets": "[concat(createArray(createObject('name', 'supabase-worker-key', 'value', parameters('supabaseWorkerKey'))), if(parameters('jiraEnabled'), createArray(createObject('name', 'jira-email', 'value', parameters('jiraEmail')), createObject('name', 'jira-token', 'value', parameters('jiraToken'))), json('[]')))]"
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "pilot-worker",
+              "image": "[parameters('image')]",
+              "command": ["python"],
+              "args": "[variables('jobs')[copyIndex()].args]",
+              "resources": { "cpu": 0.25, "memory": "0.5Gi" },
+              "env": "[concat(variables('supabaseEnv'), if(parameters('jiraEnabled'), variables('jiraEnv'), json('[]')))]"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
