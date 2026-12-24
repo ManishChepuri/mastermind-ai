@@ -73,15 +73,16 @@ async def resolve_hybrid(session: SupabaseSession, project: UUID, question: str)
         topics = sorted({route.topic for route in eligible.routes})
         if len(topics) > 32:
             raise unavailable()
-        async with httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as provider:
-            hits = await azure.search(provider, question, snapshot) if snapshot else []
+        async with (httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as provider,
+                    azure.authorized() as authenticated):
+            hits = await authenticated.search(provider, question, snapshot) if snapshot else []
             # Search results may be stale or fabricated. The entire authorized corpus must still
             # be current so a simultaneous policy change or incomplete index cannot cause a handoff.
             current = await read_knowledge(session, project=project, profile=azure.profile)
             if current != snapshot:
                 raise unavailable()
             evidence = azure.evidence(hits, current)
-            decision = await azure.decide(provider, question, evidence, topics)
+            decision = await authenticated.decide(provider, question, evidence, topics)
             quotes = decision.verified(evidence, topics)
         if current != await read_knowledge(session, project=project, profile=azure.profile):
             raise unavailable()

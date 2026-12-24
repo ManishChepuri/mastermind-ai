@@ -67,8 +67,9 @@ async def run(limit: int) -> IndexReport:
     headers = {"apikey": credential, "Authorization": f"Bearer {credential}"}
     azure = AzureRetrieval.from_environment(indexing=True)
     async with (httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as database,
-                httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as provider):
-        return await index_batch(database, provider, origin=origin, headers=headers, azure=azure, limit=limit)
+                httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as provider,
+                azure.authorized() as authenticated):
+        return await index_batch(database, provider, origin=origin, headers=headers, azure=authenticated, limit=limit)
 
 
 def main() -> int:

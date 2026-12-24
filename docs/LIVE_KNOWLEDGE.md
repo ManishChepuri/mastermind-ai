@@ -38,8 +38,16 @@ The Search request combines text and dense vectors with BM25 and vector ranking 
 `vectorFilterMode: preFilter` and the shared filter restrict both paths to the authorized organization, project, index profile and exact source revisions.
 Search returns chunk keys only; the API never uses indexed text as model evidence or as a citation.
 
-Run the indexing worker separately from FastAPI with a write-capable Search key and a Supabase service role isolated to the worker process.
-Never configure either on the frontend or application API.
+For an Azure public cloud sandbox with index-scoped roles, set `MASTERMIND_AZURE_AUTH=entra` in FastAPI and the separate worker.
+In Azure Container Apps, give FastAPI a system-assigned managed identity, **Search Index Data Reader** scoped to the pilot index, and **Cognitive Services OpenAI User** scoped to the pilot OpenAI resource.
+Keep the identity's token endpoint and header set by Container Apps; do not copy them or set API keys as a fallback.
+Run the worker from a trusted operator shell with an existing Azure CLI sign-in, `AZURE_SUBSCRIPTION_ID` set to the intended subscription UUID, **Search Index Data Contributor** scoped to the pilot index, and **Cognitive Services OpenAI User** scoped to the pilot OpenAI resource.
+Never grant FastAPI the worker's index permissions.
+
+For an approved key-based sandbox, `MASTERMIND_AZURE_AUTH=api-key` uses a Search query key for FastAPI, a separate write-capable Search key for the worker, and an OpenAI API key.
+Those Search keys are not scoped to one index; prefer Entra where the service supports data-plane RBAC.
+The worker also needs the Supabase service role in either mode.
+Never configure the service role or Search write credential in the frontend or application API.
 This is an operator command, not a request side effect:
 
 ```sh

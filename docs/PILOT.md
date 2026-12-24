@@ -184,8 +184,9 @@ Before any action that could publish:
    Repeat a submitted `POST /v1/ask` with the same bearer and idempotency key and expect the same receipt; change the question and expect `409`.
    Test sign-out, token expiry and refresh, immediate membership revocation, and restore before widening access.
 3. **Azure hybrid.** Use the schema, matching embedding settings and worker procedure in `docs/LIVE_KNOWLEDGE.md`.
-   Confirm that the approved sandbox policy permits the credentials the current adapters support: a Search query key, a separate write-capable Search key isolated to the indexer, and an Azure OpenAI API key.
-   The earlier Entra-authenticated one-document BM25 check did not exercise these adapters, vectors or OpenAI; if the sandbox requires Entra-only access, stop rather than enabling key access to make the pilot pass.
+   Prefer Entra authentication with an index-scoped reader for FastAPI's Azure Container Apps identity and a separate index-scoped contributor for the operator-run indexer.
+   If using an approved key-based sandbox instead, keep the write-capable Search key isolated to the indexer and use only a Search query key in FastAPI.
+   The earlier Entra-authenticated one-document BM25 check did not exercise these adapters, vectors or OpenAI.
    Confirm model deployment, region, dimensions, data handling and a bounded call budget before sending fictional data.
    Run a bounded index batch, require ready receipts and verify that the approved document query sends both text and a vector with the authorized prefilter.
    Check that the citation offsets and excerpts resolve to the canonical source, that an unapproved reply is never reused, and that Priya's paraphrase cites the newly approved version without creating another request.
