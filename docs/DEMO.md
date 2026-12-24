@@ -1,6 +1,7 @@
 # Visitor demo
 
-Open `/demo` to try MasterMind without an account, or choose **Try the visitor demo** on the pilot sign-in screen.
+Open `/demo` to try MasterMind without an account.
+Live pilot builds do not serve `/demo`; the connected pilot uses real sign-in and real Jira sandbox issues instead.
 Alex Chen, Jordan Lee, and Priya Shah share one fictional workspace in your browser.
 They are role switches, not pilot logins.
 
@@ -93,7 +94,7 @@ Use fresh directories so both profiles start empty:
 ```sh
 VISITOR_PROOF="$(mktemp -d)"
 visitor_stage() {
-  { cat tests/visitor-browser.mjs; printf '\nawait visitorJourney("%s", "http://127.0.0.1:31941", "demo");\n' "$2"; } |
+  { cat tests/visitor-browser.mjs; printf '\nawait visitorJourney("%s", "http://127.0.0.1:31941");\n' "$2"; } |
     CHROME_DEVTOOLS_AXI_SESSION="visitor-$(basename "$VISITOR_PROOF")-$1" \
     CHROME_DEVTOOLS_AXI_USER_DATA_DIR="$VISITOR_PROOF/$1" chrome-devtools-axi run
 }
@@ -102,7 +103,4 @@ visitor_stage a a-start && visitor_stage b b-independent && visitor_stage a a-re
 
 The check opens the demo from `/`, exercises all three roles, and verifies a second profile can't see or alter the first profile's work.
 It checks that withdrawal keeps the original reply but stops future reuse, and that the demo makes no fetch, XHR, or third-party resource requests.
-To exercise the pilot's demo link instead of the redirect, run against a local live build.
-Pass its origin and `"live"` as the second and third arguments to `visitorJourney`.
-See the [pilot runbook](PILOT.md) for local pilot setup.
 Stop the two Chrome sessions and the local Next server when finished.

@@ -26,8 +26,8 @@ See the [visitor walkthrough](docs/DEMO.md) for the full handoff, public demo bu
 
 | Entry point | Identity and state | Workflow |
 | --- | --- | --- |
-| Visitor demo at `/demo` | Fictional roles; IndexedDB in the current browser profile | Deterministic retrieval, simulated Jira and infrastructure requests; no backend or model calls |
-| Authenticated pilot at `/` in live mode | Supabase Auth and Postgres project permissions | FastAPI for scoped ingestion, retrieval and team requests |
+| Visitor demo at `/demo` in demo mode | Fictional roles; IndexedDB in the current browser profile | Deterministic retrieval, simulated Jira and infrastructure requests; no backend or model calls |
+| Authenticated pilot at `/` in live mode | Supabase Auth and Postgres project permissions | FastAPI for scoped ingestion, retrieval and team requests, with real Jira sandbox issues; no `/demo` route |
 | [Legacy Sites demo](https://mastermind.hello566104.chatgpt.site) at `/` on its Worker | Fictional roles; cookie-scoped Cloudflare D1 workspace | Demo engine over `GET` and `POST /api/workspace` |
 
 `lib/engine.ts` implements the fictional workflow for both demos.

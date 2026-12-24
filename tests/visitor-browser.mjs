@@ -73,30 +73,23 @@ async function openDemo(origin) {
   await page.wait('.visitor-bar');
 }
 
-async function assertNoServiceCalls(mode) {
+async function assertNoServiceCalls() {
   const resources = await page.eval(() => performance.getEntriesByType('resource').map(entry => ({
     url: entry.name,
     type: entry.initiatorType,
     local: new URL(entry.name).origin === location.origin,
   })));
-  const requests = resources.filter(({ type, local }) => type === 'fetch' || type === 'xmlhttprequest'
-    || (mode === 'demo' && !local)).map(({ url }) => url);
+  const requests = resources.filter(({ type, local }) => type === 'fetch' || type === 'xmlhttprequest' || !local)
+    .map(({ url }) => url);
   assert(requests.length === 0, `Visitor demo must not send service requests: ${requests.join(', ')}`);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the CLI invocation appends the stage call.
-async function visitorJourney(stage, origin, mode) {
-  assert(mode === 'demo' || mode === 'live', 'Specify the build mode: demo or live');
+async function visitorJourney(stage, origin) {
   if (stage === 'a-start') {
     assert((await page.open(origin)).status === 200, 'The entry must load');
-    if (mode === 'live') {
-      await page.wait('#live-email');
-      await page.click('a[href="/demo"]');
-    }
     await page.wait('#question');
-    assert(await page.eval(() => location.pathname === '/demo'),
-      mode === 'live' ? 'Sign-in link must open the separate route' : 'The public demo must redirect / to /demo');
-    if (mode === 'live') await page.eval(() => performance.clearResourceTimings());
+    assert(await page.eval(() => location.pathname === '/demo'), 'The public demo must redirect / to /demo');
     await ask();
     await until(hasText('main', 'DEMO-301'), 'simulated Jira handoff');
     await reply(answerA);
@@ -108,7 +101,7 @@ async function visitorJourney(stage, origin, mode) {
     await ask();
     await page.wait(`${lastMessage} .citation .answer-source`);
     assert(await page.eval(hasText(lastMessage, answerA)), 'Priya must receive the approved answer');
-    await assertNoServiceCalls(mode);
+    await assertNoServiceCalls();
     console.log('A: no sign-up; Alex handed off to Jordan, Jordan replied and approved, and Priya reused the answer without service requests.');
   } else if (stage === 'b-independent') {
     await openDemo(origin);
@@ -126,7 +119,7 @@ async function visitorJourney(stage, origin, mode) {
     assert(!await page.eval(hasText('[role="dialog"]', answerA)), 'B’s request must not contain A’s reply');
     await button('Withdraw approval', '[role="dialog"]');
     await until(hasText('.received-answer', 'Approval withdrawn'), 'B’s withdrawal saved');
-    await assertNoServiceCalls(mode);
+    await assertNoServiceCalls();
     console.log('B: fresh workspace and empty inbox; created, replied to, and withdrew approval on its own DEMO-301.');
   } else if (stage === 'a-revisit') {
     await openDemo(origin);
@@ -148,11 +141,7 @@ async function visitorJourney(stage, origin, mode) {
     await button('Workspace', 'nav');
     await ask();
     await until(hasText('main', 'DEMO-302'), 'former approved answer now routes to a new request');
-    await assertNoServiceCalls(mode);
-    if (mode === 'live') {
-      await page.open(origin);
-      await page.wait('#live-email');
-    }
+    await assertNoServiceCalls();
     console.log('A: refresh preserved Priya, the reply and approval. A’s own withdrawal kept the original reply and the next ask created DEMO-302.');
   } else {
     throw new Error(`Unknown visitor stage: ${stage}`);

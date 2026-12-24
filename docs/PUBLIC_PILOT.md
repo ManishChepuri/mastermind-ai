@@ -3,7 +3,7 @@
 The connected pilot can let visitors try Alex, Jordan or Priya without distributing shared credentials.
 It is a dedicated, shared fictional workspace: questions, uploads and replies can be visible to other visitors in the same role and are erased at the nightly reset.
 Leave visitor entry disabled unless the dedicated Supabase, Azure and Jira sandbox boundaries below are in place.
-The separate `/demo` mode does not use this authentication or these providers.
+The separate demo-mode visitor deployment does not use this authentication or these providers, and live builds do not serve `/demo`.
 
 ## Entry and limits
 
