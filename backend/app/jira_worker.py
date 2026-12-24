@@ -77,7 +77,7 @@ async def run(*, once: bool) -> None:
     ) as jira_client:
         queue = JiraQueue(db_client, os.environ["SUPABASE_URL"], key)
         jira = JiraCloud(jira_client, os.environ["JIRA_BASE_URL"], os.environ["MASTERMIND_JIRA_WORKSPACE_ORIGIN"],
-                         project_key=os.environ.get("JIRA_PROJECT_KEY"))
+                         project_key=os.environ.get("JIRA_PROJECT_KEY") or None)
         while True:
             try:
                 processed = await deliver_once(queue, jira)

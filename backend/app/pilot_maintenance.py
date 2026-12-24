@@ -51,6 +51,29 @@ async def clear_search_scope(provider: httpx.AsyncClient, azure: AzureRetrieval,
     raise ValueError("Pilot index cleanup did not converge")
 
 
+async def label_archive(queue: JiraQueue, jira: JiraCloud, scope: dict, lease: UUID) -> tuple[int, int]:
+    archived = await queue.rpc("pilot_jira_archive_jobs", **scope)
+    if not isinstance(archived, list) or len(archived) > 12:
+        raise ValueError("Pilot Jira archive is unavailable")
+    labeled = 0
+    try:
+        async with asyncio.timeout(40):
+            for data in archived:
+                job = Delivery.model_validate({**data, "id": data["request_id"], "lease": lease, "state": "reconciling"})
+                try:
+                    await jira.label_reset(job)
+                    tagged = True
+                except JiraProblem:
+                    # Jira housekeeping never blocks the data reset. Keep the receipt for a later nightly retry.
+                    tagged = False
+                if await queue.rpc("record_pilot_jira_archive", **scope, p_request=str(job.id), p_labeled=tagged) is not True:
+                    raise ValueError("Pilot Jira archive status was not recorded")
+                labeled += int(tagged)
+    except TimeoutError:
+        pass
+    return labeled, len(archived) - labeled
+
+
 async def reset_pilot(queue: JiraQueue, provider: httpx.AsyncClient, azure: AzureRetrieval,
                       org: UUID, jira: JiraCloud | None) -> dict:
     lease = uuid4()
@@ -84,24 +107,8 @@ async def reset_pilot(queue: JiraQueue, provider: httpx.AsyncClient, azure: Azur
                                p_profile=azure.profile, p_ready=True) is not True:
                 raise ValueError("Pilot seed index receipt was not recorded")
 
-            archived = await queue.rpc("pilot_jira_archive_jobs", **scope)
-            if not isinstance(archived, list) or len(archived) > 12 or (archived and jira is None):
-                raise ValueError("Pilot Jira archive is unavailable")
-            for data in archived:
-                assert jira is not None
-                job = Delivery.model_validate({**data, "id": data["request_id"], "lease": lease, "state": "reconciling"})
-                try:
-                    await jira.label_reset(job)
-                    tagged = True
-                except JiraProblem as error:
-                    # A missing result after a lost create is not proof of absence. Keep the receipt for future lookup.
-                    if error.code != "issue_not_found" or job.issue_id:
-                        raise ValueError("A pilot Jira archive update needs attention") from None
-                    tagged = False
-                if await queue.rpc("record_pilot_jira_archive", **scope, p_request=str(job.id), p_labeled=tagged) is not True:
-                    raise ValueError("Pilot Jira archive status was not recorded")
-                labeled += int(tagged)
-                pending += int(not tagged)
+            if jira is not None:
+                labeled, pending = await label_archive(queue, jira, scope, lease)
             complete = (await step("finish")).phase == "done"
             if not complete:
                 raise ValueError("Pilot reset completion was not recorded")

@@ -87,8 +87,9 @@ It serializes maintenance, waits for existing provider leases, clears questions,
 It keeps that day's counters so a reset never refills the daily budget.
 Jira uses `mastermind-pilot-reset` on verified issues, with notifications suppressed on the edit request.
 It never deletes Jira issues or touches unrelated projects.
-If an ambiguous create has not appeared in Jira search, its private correlation record survives the reset for a later lookup; the job records that pending count, not a false success.
-A failed reset keeps writes paused and can resume from its durable phase; run only the same scoped job again rather than starting a fresh reset or manually clearing leases.
+Labeling is best effort and never holds the reset open.
+If Jira rejects, cannot find or does not answer a label check, for example after an issue is deleted, a token is revoked or the receipt label is removed, its private correlation record survives the reset and the next nightly reset retries it; the job records that pending count, not a false success.
+A failed data reset keeps writes paused and can resume from its durable phase; run only the same scoped job again rather than starting a fresh reset or manually clearing leases.
 
 ## Verification
 
