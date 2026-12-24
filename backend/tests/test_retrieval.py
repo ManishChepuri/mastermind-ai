@@ -39,7 +39,7 @@ def test_invalid_document_does_not_echo_input_and_ask_requires_identity():
         assert ask.json()["error"]["code"] == "unauthorized"
 
 
-def test_only_a_gap_routes_by_topic():
+def test_stray_or_unlisted_topics_never_fail_a_decision():
     content = "Use separate test and production environments."
     source = KnowledgeSource(id=uuid4(), project_id=uuid4(), organization_id=uuid4(), title="Environments",
                              content=content, kind="policy", owner="Fraud Engineering", source_format="text",
@@ -51,7 +51,7 @@ def test_only_a_gap_routes_by_topic():
     assert content[match.passage.start:match.passage.end] == quote["quote"]
     for decision in ("clarify", "conflict", "access"):
         assert Decision.model_validate({"decision": decision, "citations": [], "topic": "unlisted"}).verified(evidence, []) == []
-    assert Decision.model_validate({"decision": "gap", "citations": [], "topic": "restricted_data"}).verified(
-        evidence, ["restricted_data"]) == []
-    with pytest.raises(ValueError, match="routing topic"):
-        Decision.model_validate({"decision": "gap", "citations": [], "topic": "unlisted"}).verified(evidence, [])
+    for topic, topics in (("restricted_data", ["restricted_data"]), ("unlisted", []), (None, [])):
+        assert Decision.model_validate({"decision": "gap", "citations": [], "topic": topic}).verified(evidence, topics) == []
+    with pytest.raises(ValueError, match="citations"):
+        Decision.model_validate({"decision": "gap", "citations": [quote], "topic": None}).verified(evidence, [])

@@ -123,9 +123,8 @@ class Decision(BaseModel):
     topic: str | None
 
     def verified(self, evidence: list[Evidence], topics: list[str]) -> list[Evidence]:
-        # A topic only routes a genuine gap. Models sometimes echo one on other decisions; it is ignored there.
-        if self.decision == "gap" and self.topic is not None and self.topic not in topics:
-            raise ValueError("Invalid routing topic")
+        # A topic only selects among the caller's eligible routes, matched exactly, and only for a genuine gap.
+        # Models sometimes echo a topic on other decisions or invent one; such a topic routes nowhere.
         if bool(self.citations) != (self.decision == "answer"):
             raise ValueError("Invalid decision citations")
         verified = []
