@@ -105,10 +105,31 @@ If Docker Desktop cannot mount recently rebased files, copy the committed `pilot
 Keep the Compose files and migrations at the same commit.
 Pass `--compose-file` to the seed if the Compose file is outside the checkout.
 
+## Build the FastAPI image locally
+
+```sh
+docker build --platform linux/amd64 --tag mastermind-api:pilot backend
+docker image inspect mastermind-api:pilot --format '{{.Os}}/{{.Architecture}} {{.Config.User}}'
+```
+
+Use `backend` as the build context, not the repository root.
+Expect `linux/amd64 10001:10001` from the inspection.
+The pinned Python 3.14 base and hashed lock are installed at build time; the image contains only the backend's runtime sources and lock from the checkout.
+Inject settings at runtime, not with build arguments or files in the context.
+The default command listens on container port 8000; `/v1/health` is process liveness, not Supabase readiness.
+
+For a container smoke against the seeded Compose stack, attach with `--network container:<gateway-container-id>` and set `SUPABASE_URL=http://127.0.0.1:8080`, the gateway's internal loopback listener.
+Use `docker compose ps -q gateway` with the same Compose file and private env file to get that ID.
+Pass only `SUPABASE_PUBLISHABLE_KEY`, the exact local `MASTERMIND_WEB_ORIGIN`, and `MASTERMIND_LIVE_RETRIEVAL_PROVIDER=extractive` in addition to that URL; do not pass the full `pilot.env`.
+Do not publish another port; probe `http://127.0.0.1:8000` from inside the API container with its Python `httpx` client via `docker exec`.
+Run the health, CORS, bearer and outsider checks below with local values, then stop the API container before stopping the Compose gateway.
+This keeps the existing loopback protections intact and requires no Azure or Jira credentials.
+
 ## Hosted topology and authority gates
 
 The intended Vercel project serves only the native Next web UI.
-Deploy FastAPI separately to an approved Python host running the hash-pinned `backend/requirements.txt` with Python 3.14 and `uvicorn app.main:app`, working directory `backend/`.
+Host FastAPI separately using the Linux amd64 image or the equivalent pinned Python 3.14 runtime from `backend/`.
+For Azure Container Apps, target port 8000 and start with Consumption, zero minimum replicas and one maximum replica if the approved budget and cold-start tolerance support it.
 Provide an HTTPS origin (directly or through that host’s TLS ingress), not a loopback URL, path-prefixed URL or redirect.
 Use a dedicated Supabase sandbox on an approved account, apply the migrations in order and enforce that `mastermind_private` is not exposed via the Data API.
 Use a separate sandbox and identity boundary from the Sites demo, any existing deployment, and production data.
@@ -141,7 +162,44 @@ Before any action that could publish:
 1. Confirm the exact Vercel team, project, Git repo, preview protection/authorized participants, deploy branch, auto-deploy behavior, cost owner and limits.
 2. Confirm authority for a dedicated Supabase sandbox, separate HTTPS Python runtime, approved migrations and named pilot accounts.
 3. Obtain separate approvals for Azure Search/OpenAI (bounded usage, least-privilege runtime and indexing identities) and Jira sandbox (recipient visibility, restricted credentials, delivery worker and reconciliation policy) before enabling those providers.
-4. Repeat the journeys on the **actual** HTTPS origins with fresh profiles and check provider health, denied access, permissions revocation, cost controls and a restore drill before calling this a hosted pilot.
+4. Confirm the registry, log retention, existing quotas or plan limits, stop procedure and cost owner before provisioning.
+   Scale-to-zero and free tiers do not guarantee a $0 bill.
+   Do not enable Git auto-deploy or hosted CI for this pilot.
+
+### Hosted acceptance, in order
+
+1. **Supabase and seed.** On the approved empty sandbox, apply every file in `supabase/migrations/` in filename order, record the applied versions and keep `mastermind_private` out of the Data API exposed schemas.
+   Disable public signup and create six independent confirmed email/password accounts through the Auth admin UI or API.
+   Map their new Auth UUIDs to the existing roster and rows in `scripts/pilot_seed.py` using trusted administrative writes; do not run or adapt the loopback-only seed against the hosted service.
+   Keep Alex's two projects, Priya's shared grant only, Jordan's Security approval grant only, Morgan's Security reply access, Taylor's opted-in Platform route, and Casey's separate Settlement project.
+   Start with the fictional environment document, manual Security handoff, and no pre-existing replies, approvals or Jira mappings.
+   Verify a signup attempt returns `signup_disabled` and that `GET /rest/v1/jira_deliveries?select=request_id&limit=1` with `Accept-Profile: mastermind_private` returns a schema rejection (`406`, `PGRST106`), both with the publishable key alone and with a signed-in pilot bearer.
+2. **Web and API with providers off.** Restrict the stable preview to approved reviewers and set FastAPI to `extractive` without a Jira worker.
+   From the real HTTPS origins, check `GET /v1/health` returns `200` and `{"status":"ok"}`.
+   Send `OPTIONS /v1/ask` with the preview `Origin`, `Access-Control-Request-Method: POST`, and `Access-Control-Request-Headers: authorization,content-type,idempotency-key`; expect the exact origin and allowed headers, with no login redirect.
+   Repeat with a different origin; expect no `Access-Control-Allow-Origin`.
+   `GET /v1/me/projects` with no token or an invalid token must return `401` and `Cache-Control: no-store`; the same request with each valid token must list only that account's permitted projects.
+   In separate browser profiles, check Alex's exact document citation, Security reply and Platform intake; check that Casey cannot open those project, source or request URLs (`404`).
+   Repeat a submitted `POST /v1/ask` with the same bearer and idempotency key and expect the same receipt; change the question and expect `409`.
+   Test sign-out, token expiry and refresh, immediate membership revocation, and restore before widening access.
+3. **Azure hybrid.** Use the schema, matching embedding settings and worker procedure in `docs/LIVE_KNOWLEDGE.md`.
+   Confirm that the approved sandbox policy permits the credentials the current adapters support: a Search query key, a separate write-capable Search key isolated to the indexer, and an Azure OpenAI API key.
+   The earlier Entra-authenticated one-document BM25 check did not exercise these adapters, vectors or OpenAI; if the sandbox requires Entra-only access, stop rather than enabling key access to make the pilot pass.
+   Confirm model deployment, region, dimensions, data handling and a bounded call budget before sending fictional data.
+   Run a bounded index batch, require ready receipts and verify that the approved document query sends both text and a vector with the authorized prefilter.
+   Check that the citation offsets and excerpts resolve to the canonical source, that an unapproved reply is never reused, and that Priya's paraphrase cites the newly approved version without creating another request.
+   Revise and reapprove to verify the new version, then withdraw it and verify that the old source and stored answer are suppressed even while the index retains its rows.
+   Check that Casey's denied query sends nothing to embedding, Search or chat.
+   Record provider compatibility and the labeled evaluation results separately from the local fixtures.
+4. **Jira sandbox.** After the separate sandbox, audience, restricted account and notification checks in `docs/JIRA_PILOT.md`, add only the approved mappings and run the isolated worker with `--once` for the first bounded test.
+   Submit one fictional Platform receipt and intentionally withhold the successful create response from the worker in a controlled test; confirm one issue was actually created in the approved destination.
+   Run reconciliation, including an authorized retry, and require the same receipt label and issue ID, one issue total and no second create while searches are empty or delayed.
+   Confirm the issue contains only the minimal routing fields and sign-in-required link; Casey cannot open the receipt and changing Jira's status does not answer or approve it in MasterMind.
+   If the uncertain-create case cannot be exercised safely, record it as unverified rather than forcing a resend.
+
+Local Compose uses real Auth, PostgREST and PostgreSQL.
+Local Azure and Jira contract tests use their real adapters with synthetic HTTP responses; neither these nor the earlier live BM25 check prove hosted hybrid retrieval or delivery.
+No hosted pilot steps are implied by a local image build.
 
 Rollback the web/API together to the last compatible version or put the pilot in maintenance mode.
 Disable authorized external dispatch before any data repair, preserve committed work and inspect existing effects before retrying.

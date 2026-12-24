@@ -1,0 +1,6 @@
+# Allow only the runtime sources and hashed dependency lock into the build context.
+**
+!requirements.txt
+!app/
+app/**
+!app/*.py
