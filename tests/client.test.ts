@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspaceClient } from '../lib/demo-workspace-client';
-import { validateNativePilotEnvironment } from '../lib/live-config';
+import { validateNativeEnvironment } from '../lib/live-config';
 import { LiveRequestError, settleProjects, type LiveProject } from '../lib/live-client';
 
 test('demo client sends persona reads and complete commands through the workspace API', async () => {
@@ -33,21 +33,36 @@ test('demo client preserves server errors, fallback messages, and network failur
   await assert.rejects(offline.submit('alex', 'fraud-scoring', { action: 'reset' }), TypeError);
 });
 
-test('native pilot validates its public config before bundling', () => {
+test('native builds require an explicit choice on Vercel and the public demo needs no service config', () => {
+  const demo = { NEXT_PUBLIC_MASTERMIND_MODE: 'demo' };
+  assert.doesNotThrow(() => validateNativeEnvironment({}));
+  assert.doesNotThrow(() => validateNativeEnvironment(demo));
+  assert.doesNotThrow(() => validateNativeEnvironment({ ...demo, VERCEL: '1' }));
+  for (const mode of [undefined, '', 'preview', 'LIVE', 'live ']) {
+    assert.throws(() => validateNativeEnvironment({ VERCEL: '1', NEXT_PUBLIC_MASTERMIND_MODE: mode }),
+      /NEXT_PUBLIC_MASTERMIND_MODE/);
+  }
+  assert.throws(() => validateNativeEnvironment({ NEXT_PUBLIC_MASTERMIND_MODE: 'lve' }), /NEXT_PUBLIC_MASTERMIND_MODE/);
+});
+
+test('native live builds validate their public config before bundling', () => {
   const hosted = { VERCEL: '1', NEXT_PUBLIC_MASTERMIND_MODE: 'live',
     NEXT_PUBLIC_SUPABASE_URL: 'https://sandbox.example', NEXT_PUBLIC_MASTERMIND_API_URL: 'https://api.example',
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture' };
-  assert.doesNotThrow(() => validateNativePilotEnvironment({}));
-  assert.doesNotThrow(() => validateNativePilotEnvironment(hosted));
-  assert.throws(() => validateNativePilotEnvironment({ VERCEL: '1' }), /MODE=live/);
-  assert.throws(() => validateNativePilotEnvironment({ ...hosted, NEXT_PUBLIC_MASTERMIND_API_URL: 'https://api.example/v1' }), /API_URL/);
-  assert.throws(() => validateNativePilotEnvironment({ ...hosted, NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }), /SUPABASE_URL/);
+  assert.doesNotThrow(() => validateNativeEnvironment(hosted));
+  for (const name of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_MASTERMIND_API_URL', 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY']) {
+    for (const vercel of ['1', undefined]) {
+      assert.throws(() => validateNativeEnvironment({ ...hosted, VERCEL: vercel, [name]: undefined }), new RegExp(name));
+    }
+  }
+  assert.throws(() => validateNativeEnvironment({ ...hosted, NEXT_PUBLIC_MASTERMIND_API_URL: 'https://api.example/v1' }), /API_URL/);
+  assert.throws(() => validateNativeEnvironment({ ...hosted, NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }), /SUPABASE_URL/);
   const legacy = (role: string) => `header.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.signature`;
   for (const key of ['sb_secret_fixture', legacy('service_role')]) {
-    assert.throws(() => validateNativePilotEnvironment({ ...hosted, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key }),
+    assert.throws(() => validateNativeEnvironment({ ...hosted, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key }),
       { message: 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY must be a publishable or legacy anon key.' });
   }
-  assert.doesNotThrow(() => validateNativePilotEnvironment({ ...hosted, VERCEL: undefined,
+  assert.doesNotThrow(() => validateNativeEnvironment({ ...hosted, VERCEL: undefined,
     NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321', NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: legacy('anon') }));
 });
 

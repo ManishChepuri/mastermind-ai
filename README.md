@@ -20,7 +20,7 @@ npm exec -- next dev --hostname 127.0.0.1 --port 3000
 
 Open <http://127.0.0.1:3000/demo>.
 No backend, database setup, or API key is needed for the visitor route.
-See the [visitor walkthrough](docs/DEMO.md) for the full handoff and two-profile smoke test.
+See the [visitor walkthrough](docs/DEMO.md) for the full handoff, public demo build settings, and two-profile smoke test.
 
 ## Three separate experiences
 

@@ -22,12 +22,13 @@ export function isSupabasePublicKey(key: string) {
   }
 }
 
-export function validateNativePilotEnvironment(env: Readonly<Record<string, string | undefined>>) {
+export function validateNativeEnvironment(env: Readonly<Record<string, string | undefined>>) {
   const vercel = env.VERCEL === '1';
-  if (vercel && env.NEXT_PUBLIC_MASTERMIND_MODE !== 'live') {
-    throw new Error('Set NEXT_PUBLIC_MASTERMIND_MODE=live for the Vercel pilot.');
+  const mode = env.NEXT_PUBLIC_MASTERMIND_MODE;
+  if ((vercel || mode) && mode !== 'live' && mode !== 'demo') {
+    throw new Error('Set NEXT_PUBLIC_MASTERMIND_MODE to "demo" for the public visitor demo or "live" for the authenticated pilot.');
   }
-  if (env.NEXT_PUBLIC_MASTERMIND_MODE !== 'live') return;
+  if (mode !== 'live') return;
   for (const name of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_MASTERMIND_API_URL']) {
     try {
       trustedLiveOrigin(env[name] ?? '', !vercel);
