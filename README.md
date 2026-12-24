@@ -30,6 +30,11 @@ See the [visitor walkthrough](docs/DEMO.md) for the full handoff, public demo bu
 | Authenticated pilot at `/` in live mode | Supabase Auth and Postgres project permissions | FastAPI for scoped ingestion, retrieval and team requests, with real Jira sandbox issues; no `/demo` route |
 | [Legacy Sites demo](https://mastermind.hello566104.chatgpt.site) at `/` on its Worker | Fictional roles; cookie-scoped Cloudflare D1 workspace | Demo engine over `GET` and `POST /api/workspace` |
 
+When the connected pilot is running with Jira delivery enabled, submitting a Platform infrastructure request queues a real issue in our private Jira sandbox.
+Once the issue is delivered, its key and a link to open it in Jira appear on the request in MasterMind.
+For security reasons, only invited reviewers can sign in to Jira and open the issue; everyone else can follow the request in MasterMind.
+The visitor and legacy Sites demos only simulate Jira and never create real issues.
+
 `lib/engine.ts` implements the fictional workflow for both demos.
 `lib/browser-demo-workspace-client.ts` runs that workflow in the visitor's browser, while the Sites client uses its own API and repository.
 The demos don't share records, create pilot credentials or grant access to live projects.
