@@ -27,8 +27,15 @@ class JiraQueue:
             return response.json()
 
 
-async def deliver_once(queue: JiraQueue, jira: JiraCloud) -> UUID | None:
-    claimed = await queue.rpc("claim_jira_delivery", p_mode=jira.mode, p_origin=jira.origin)
+async def deliver_once(queue: JiraQueue, jira: JiraCloud, *, pilot_organization: UUID | None = None) -> UUID | None:
+    scope = {"p_mode": jira.mode, "p_origin": jira.origin}
+    if pilot_organization is None:
+        claimed = await queue.rpc("claim_jira_delivery", **scope)
+    else:
+        if jira.project_key is None:
+            raise ValueError("The pilot Jira destination must be pinned")
+        claimed = await queue.rpc("claim_pilot_jira_delivery", **scope, p_org=str(pilot_organization),
+                                  p_project=jira.project_key)
     if claimed is None:
         return None
     job = Delivery.model_validate(claimed)
@@ -69,7 +76,8 @@ async def run(*, once: bool) -> None:
         auth=(email, token), headers={"Accept": "application/json"}, **options
     ) as jira_client:
         queue = JiraQueue(db_client, os.environ["SUPABASE_URL"], key)
-        jira = JiraCloud(jira_client, os.environ["JIRA_BASE_URL"], os.environ["MASTERMIND_JIRA_WORKSPACE_ORIGIN"])
+        jira = JiraCloud(jira_client, os.environ["JIRA_BASE_URL"], os.environ["MASTERMIND_JIRA_WORKSPACE_ORIGIN"],
+                         project_key=os.environ.get("JIRA_PROJECT_KEY") or None)
         while True:
             try:
                 processed = await deliver_once(queue, jira)

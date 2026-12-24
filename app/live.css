@@ -3,6 +3,7 @@
   width: min(100% - 32px, 460px);
   margin: clamp(24px, 10vh, 96px) auto 36px;
 }
+.live-entry:has(.live-pilot-entry) { margin-top: clamp(24px, 6vh, 64px); }
 .live-entry-brand {
   background: var(--rail);
   padding: 14px 20px;
@@ -15,6 +16,23 @@
   border-radius: 12px;
 }
 .live-sign-in { border-radius: 0 0 12px 12px; }
+.live-pilot-entry { margin-top: 24px; padding: 18px 0 20px; border-block: 1px solid var(--border); }
+.live-pilot-entry h2 { margin: 0 0 4px; font: 600 20px/1.2 var(--display); }
+.live-pilot-entry p { margin: 0 0 12px; }
+.live-pilot-roles { display: grid; gap: 6px; }
+.live-pilot-role.button {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr) 16px;
+  justify-items: start;
+  gap: 7px;
+  min-height: 44px;
+  width: 100%;
+  padding: 8px 11px;
+  text-align: start;
+}
+.live-pilot-role small { color: var(--text-secondary); font-size: 13px; font-weight: 400; }
+.live-pilot-role svg { justify-self: end; }
+.live-pilot-entry .live-error { margin: 10px 0 0; }
 .live-demo-link { margin: 20px 0 0; }
 .live-demo-link a { font-weight: 600; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .live-entry h1, .live-empty h1 {

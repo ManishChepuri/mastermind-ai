@@ -1,6 +1,9 @@
 # Direct dependencies for the Python API and its test suite.
 # Regenerate requirements.txt from the repository root:
 # uv pip compile backend/requirements.in --generate-hashes --universal --python-version 3.14 --only-binary :all: --emit-build-options -o backend/requirements.txt
+# Azure Identity's async HTTP transport.
+aiohttp==3.14.5
+azure-identity==1.27.1
 fastapi==0.168.4
 httpx==0.28.1
 pypdf==7.4.2

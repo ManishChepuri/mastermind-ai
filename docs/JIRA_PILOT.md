@@ -44,6 +44,8 @@ values
 Configure the standalone Python worker with `SUPABASE_URL`, an existing server-only service-role JWT as `MASTERMIND_JIRA_WORKER_KEY`, the exact approved `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, and `MASTERMIND_JIRA_WORKSPACE_ORIGIN` (the HTTPS origin of the authenticated MasterMind app).
 The worker uses Jira Cloud REST API v3 with Basic authentication for a project-restricted sandbox account using an API token compatible with tenant-host authentication.
 Keep both credentials out of Next.js, user-facing FastAPI, demo mode, and logs.
+Pin `JIRA_PROJECT_KEY` to the exact approved project for the public pilot; its scheduled worker only claims jobs for that project and enrolled organization.
+Follow the [public pilot maintenance runbook](PUBLIC_PILOT.md) before enabling visitor-triggered Jira dispatch.
 The worker key is privileged: inject it only into the separate worker process and point it at the isolated pilot database, not a production database.
 Set `MASTERMIND_JIRA_MODE=sandbox` to opt in; without it the worker refuses to run.
 

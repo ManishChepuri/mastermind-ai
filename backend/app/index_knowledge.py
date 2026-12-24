@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from dataclasses import dataclass
+from uuid import UUID
 
 import httpx
 
@@ -20,7 +21,8 @@ class IndexReport:
 
 
 async def index_batch(database: httpx.AsyncClient, provider: httpx.AsyncClient, *, origin: str,
-                      headers: dict[str, str], azure: AzureRetrieval, limit: int) -> IndexReport:
+                      headers: dict[str, str], azure: AzureRetrieval, limit: int,
+                      pilot_organization: UUID | None = None) -> IndexReport:
     async def rpc(name: str, **params):
         response = await database.post(f"{origin}/rest/v1/rpc/{name}", headers=headers, json=params)
         response.raise_for_status()
@@ -28,12 +30,18 @@ async def index_batch(database: httpx.AsyncClient, provider: httpx.AsyncClient, 
 
     if not 1 <= limit <= 20:
         raise ValueError("Invalid index batch size")
-    rows = await rpc("read_knowledge_index_jobs", p_profile=azure.profile, p_limit=limit)
+    if pilot_organization is None:
+        rows = await rpc("read_knowledge_index_jobs", p_profile=azure.profile, p_limit=limit)
+    else:
+        rows = await rpc("read_pilot_knowledge_index_jobs", p_org=str(pilot_organization), p_profile=azure.profile,
+                         p_limit=limit)
     if not isinstance(rows, list) or len(rows) > limit:
         raise ValueError("Invalid indexing batch")
     report = IndexReport()
     for row in rows:
         source = KnowledgeSource.model_validate(row)
+        if pilot_organization is not None and source.organization_id != pilot_organization:
+            raise ValueError("Index job outside the enrolled pilot")
         current = await rpc("knowledge_index_job_is_current", p_source=str(source.id), p_revision=source.revision)
         if current is False:
             report.no_longer_current += 1
@@ -67,8 +75,9 @@ async def run(limit: int) -> IndexReport:
     headers = {"apikey": credential, "Authorization": f"Bearer {credential}"}
     azure = AzureRetrieval.from_environment(indexing=True)
     async with (httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as database,
-                httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as provider):
-        return await index_batch(database, provider, origin=origin, headers=headers, azure=azure, limit=limit)
+                httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as provider,
+                azure.authorized() as authenticated):
+        return await index_batch(database, provider, origin=origin, headers=headers, azure=authenticated, limit=limit)
 
 
 def main() -> int:

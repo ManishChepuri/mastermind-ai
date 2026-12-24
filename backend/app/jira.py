@@ -15,6 +15,7 @@ from .supabase import trusted_origin
 
 SANDBOX_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.atlassian\.net")
 SYNTHETIC_ORIGIN = "https://jira.example.invalid"
+PILOT_RESET_LABEL = "mastermind-pilot-reset"
 ProjectKey = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9]{1,19}$")]
 IssueId = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
 IssueStatus = Literal["open", "in_progress", "done", "unknown"]
@@ -39,6 +40,7 @@ class Issue(BaseModel):
     id: IssueId
     key: str = Field(pattern=r"^[A-Z][A-Z0-9]{1,19}-[1-9][0-9]{0,19}$")
     status: IssueStatus = "unknown"
+    reset_labeled: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,8 @@ class JiraProblem(Exception):
 
 
 class JiraCloud:
-    def __init__(self, client: httpx.AsyncClient, origin: str, workspace_origin: str, *, synthetic: bool = False):
+    def __init__(self, client: httpx.AsyncClient, origin: str, workspace_origin: str, *, synthetic: bool = False,
+                 project_key: str | None = None):
         self.origin = trusted_origin(origin)
         url = httpx.URL(self.origin)
         if synthetic:
@@ -58,6 +61,9 @@ class JiraCloud:
             raise ValueError("Jira requires the approved Atlassian cloud sandbox origin")
         self.mode = "synthetic" if synthetic else "sandbox"
         self.workspace_origin = trusted_origin(workspace_origin, allow_loopback=synthetic)
+        if project_key is not None and not re.fullmatch(r"[A-Z][A-Z0-9]{1,19}", project_key):
+            raise ValueError("Invalid approved Jira project")
+        self.project_key = project_key
         self.client = client
 
     async def verify_destination(self, job: Delivery) -> None:
@@ -110,6 +116,13 @@ class JiraCloud:
             raise JiraProblem("issue_not_found")
         return issue
 
+    async def label_reset(self, job: Delivery) -> None:
+        issue = await self.status(job) if job.issue_id else await self.reconcile(job)
+        # Verify the exact receipt label, project, and issue type before updating anything.
+        if not issue.reset_labeled:
+            await self._request(job, "PUT", f"/issue/{issue.id}", params={"notifyUsers": "false"},
+                                json={"update": {"labels": [{"add": PILOT_RESET_LABEL}]}})
+
     def _issue(self, job: Delivery, data: object, *, inspect_fields: bool = True) -> Issue:
         try:
             issue = Issue.model_validate(data)
@@ -120,6 +133,7 @@ class JiraCloud:
                 if (fields["project"]["key"] != job.project_key or fields["issuetype"]["id"] != job.issue_type_id
                         or not isinstance(fields["labels"], list) or job.label not in fields["labels"]):
                     raise ValueError
+                issue.reset_labeled = PILOT_RESET_LABEL in fields["labels"]
                 category = fields["status"]["statusCategory"]["key"]
                 issue.status = {"new": "open", "indeterminate": "in_progress", "done": "done"}.get(category, "unknown")
             return issue
@@ -127,7 +141,9 @@ class JiraCloud:
             raise JiraProblem("issue_not_found") from None
 
     async def _request(self, job: Delivery, method: str, path: str, **kwargs) -> dict:
-        if (job.mode, job.origin) != (self.mode, self.origin):
+        if (job.mode, job.origin) != (self.mode, self.origin) or (
+            self.project_key is not None and job.project_key != self.project_key
+        ):
             raise JiraProblem("provider_rejected")
         is_create = method == "POST"
         uncertain_or_down = "create_uncertain" if is_create else "provider_unavailable"
@@ -135,6 +151,8 @@ class JiraCloud:
             async with asyncio.timeout(12):
                 response = await self.client.request(method, f"{self.origin}/rest/api/3{path}",
                     follow_redirects=False, **kwargs)
+            if method == "PUT" and response.status_code == 204:
+                return {}
             if response.status_code == (201 if is_create else 200):
                 body = response.json()
                 if not isinstance(body, dict):

@@ -2,19 +2,30 @@
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
 import httpx
+from azure.core.credentials_async import AsyncTokenCredential
+from azure.core.exceptions import AzureError
+from azure.identity.aio import AzureCliCredential, ManagedIdentityCredential
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
 from .supabase import trusted_origin
+
+# The SDK can log subprocess or identity-endpoint errors before raising a sanitized failure here.
+_identity_logger = logging.getLogger("azure.identity")
+_identity_logger.addHandler(logging.NullHandler())
+_identity_logger.propagate = False
 
 MAX_SOURCES = 64
 MAX_EVIDENCE = 5
@@ -136,14 +147,17 @@ class Decision(BaseModel):
 @dataclass(frozen=True)
 class AzureRetrieval:
     search_origin: str
-    search_key: str
+    search_key: str = field(repr=False)
     index: str
     openai_origin: str
-    openai_key: str
+    openai_key: str = field(repr=False)
     deployment: str
     embedding_deployment: str
     embedding_version: str
     dimensions: int
+    auth_mode: Literal["api-key", "managed-identity", "azure-cli"] = "api-key"
+    subscription: str | None = None
+    credential: AsyncTokenCredential | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_environment(cls, *, indexing: bool = False):
@@ -156,11 +170,56 @@ class AzureRetrieval:
         dimensions = int(required("AZURE_OPENAI_EMBEDDING_DIMENSIONS"))
         if not 1 <= dimensions <= 3072:
             raise ValueError("Invalid Azure embedding dimensions")
-        return cls(trusted_origin(required("AZURE_SEARCH_ENDPOINT")),
-                   required("AZURE_SEARCH_INDEX_KEY" if indexing else "AZURE_SEARCH_API_KEY"),
-                   required("AZURE_SEARCH_INDEX"), trusted_origin(required("AZURE_OPENAI_ENDPOINT")),
-                   required("AZURE_OPENAI_API_KEY"), "" if indexing else required("AZURE_OPENAI_DEPLOYMENT"),
-                   required("AZURE_OPENAI_EMBEDDING_DEPLOYMENT"), required("AZURE_OPENAI_EMBEDDING_VERSION"), dimensions)
+        mode = os.getenv("MASTERMIND_AZURE_AUTH", "api-key")
+        search = trusted_origin(required("AZURE_SEARCH_ENDPOINT"))
+        openai = trusted_origin(required("AZURE_OPENAI_ENDPOINT"))
+        subscription = None
+        if mode == "api-key":
+            search_key = required("AZURE_SEARCH_INDEX_KEY" if indexing else "AZURE_SEARCH_API_KEY")
+            openai_key = required("AZURE_OPENAI_API_KEY")
+        elif mode == "entra":
+            # Do not send Azure audience-level tokens to arbitrary configured origins.
+            for origin, suffix in ((search, ".search.windows.net"), (openai, ".openai.azure.com")):
+                url = httpx.URL(origin)
+                if not url.host.endswith(suffix) or url.port is not None:
+                    raise ValueError("Entra mode requires public Azure service origins")
+            search_key = openai_key = ""
+            operator_cli = indexing and os.getenv("MASTERMIND_INDEX_MANAGED_IDENTITY") != "1"
+            mode = "azure-cli" if operator_cli else "managed-identity"
+            if operator_cli:
+                subscription = str(UUID(required("AZURE_SUBSCRIPTION_ID")))
+        else:
+            raise ValueError("Invalid Azure authentication mode")
+        return cls(search, search_key, required("AZURE_SEARCH_INDEX"), openai, openai_key,
+                   "" if indexing else required("AZURE_OPENAI_DEPLOYMENT"),
+                   required("AZURE_OPENAI_EMBEDDING_DEPLOYMENT"), required("AZURE_OPENAI_EMBEDDING_VERSION"), dimensions,
+                   mode, subscription)
+
+    @asynccontextmanager
+    async def authorized(self) -> AsyncIterator["AzureRetrieval"]:
+        if self.auth_mode == "api-key":
+            yield self
+            return
+        if self.auth_mode == "azure-cli":
+            credential = AzureCliCredential(subscription=self.subscription, process_timeout=6)
+        else:
+            if not os.getenv("IDENTITY_ENDPOINT") or not os.getenv("IDENTITY_HEADER"):
+                raise ValueError("Container Apps managed identity is unavailable")
+            credential = ManagedIdentityCredential(connection_timeout=3, read_timeout=4, retry_total=0,
+                                                   use_env_settings=False)
+        async with credential:
+            yield replace(self, credential=credential)
+
+    async def _headers(self, key: str, audience: str) -> dict[str, str]:
+        if self.auth_mode == "api-key":
+            return {"api-key": key}
+        if self.credential is None:
+            raise ValueError("Azure credential is not open")
+        try:
+            token = await self.credential.get_token(f"{audience}/.default")
+        except AzureError:
+            raise ValueError("Azure credential unavailable") from None
+        return {"Authorization": f"Bearer {token.token}"}
 
     @property
     def profile(self) -> str:
@@ -169,7 +228,9 @@ class AzureRetrieval:
 
     async def _openai(self, client: httpx.AsyncClient, deployment: str, route: str, body: dict) -> dict:
         response = await client.post(f"{self.openai_origin}/openai/deployments/{quote(deployment, safe='')}/{route}",
-                                     params={"api-version": "2024-10-21"}, headers={"api-key": self.openai_key}, json=body)
+                                     params={"api-version": "2024-10-21"},
+                                     headers=await self._headers(self.openai_key, "https://cognitiveservices.azure.com"),
+                                     json=body)
         response.raise_for_status()
         return response.json()
 
@@ -189,7 +250,8 @@ class AzureRetrieval:
 
     async def _search(self, client: httpx.AsyncClient, action: str, body: dict):
         response = await client.post(f"{self.search_origin}/indexes/{quote(self.index, safe='')}/docs/{action}",
-                                     params={"api-version": "2024-07-01"}, headers={"api-key": self.search_key}, json=body)
+                                     params={"api-version": "2024-07-01"},
+                                     headers=await self._headers(self.search_key, "https://search.azure.com"), json=body)
         response.raise_for_status()
         return response.json()
 

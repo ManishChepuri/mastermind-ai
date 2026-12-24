@@ -62,16 +62,22 @@ class SyntheticJira:
             if self.search_hidden or issue is None:
                 return httpx.Response(200, json={"issues": [], "isLast": True})
             return httpx.Response(200, json={"issues": [issue], "isLast": True})
-        if method == "GET" and path.startswith("/rest/api/3/issue/"):
+        if method in ("GET", "PUT") and path.startswith("/rest/api/3/issue/"):
             issue = next((item for item in self.issues.values() if path.endswith(f'/{item["id"]}')), None)
             if issue is None:
                 return httpx.Response(404)
+            if method == "PUT":
+                assert request.url.params["notifyUsers"] == "false"
+                assert json.loads(request.content) == {"update": {"labels": [{"add": "mastermind-pilot-reset"}]}}
+                if "mastermind-pilot-reset" not in issue["fields"]["labels"]:
+                    issue["fields"]["labels"].append("mastermind-pilot-reset")
+                return httpx.Response(204)
             issue["fields"]["status"]["statusCategory"]["key"] = self.category
             return httpx.Response(200, json=issue)
         pytest.fail(f"Unexpected synthetic Jira request: {method} {path}")
 
-    def adapter(self, client):
-        return JiraCloud(client, SYNTHETIC_ORIGIN, "http://127.0.0.1:55491", synthetic=True)
+    def adapter(self, client, *, project_key=None):
+        return JiraCloud(client, SYNTHETIC_ORIGIN, "http://127.0.0.1:55491", synthetic=True, project_key=project_key)
 
 
 def test_lost_create_response_uses_scoped_read_and_never_recreates():
@@ -93,7 +99,11 @@ def test_lost_create_response_uses_scoped_read_and_never_recreates():
             delivered = await jira.reconcile(job)
             assert provider.creates == 1 and delivered.key == "PILOT-1" and delivered.status == "open"
             provider.category = "done"
-            assert (await jira.status(job.model_copy(update={"issue_id": delivered.id}))).status == "done"
+            linked = job.model_copy(update={"issue_id": delivered.id})
+            assert (await jira.status(linked)).status == "done"
+            await jira.label_reset(linked)
+            await jira.label_reset(linked)
+            assert sum(request.method == "PUT" for request in provider.requests) == 1
             provider.issues[job.label]["fields"]["issuetype"]["id"] = "99999"
             with pytest.raises(JiraProblem, match="issue_not_found"):
                 await jira.reconcile(job)
