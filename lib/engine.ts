@@ -101,6 +101,7 @@ export function applyAction(s:Workspace,input:Action,providedResolution?:Resolut
    }
    if((a.approve || a.action==='approve')&&r.kind==='question'&&!r.approved){
     if(!r.answer)throw new Error('Answer the question before approving reuse.');
+    if(r.approvalWithdrawnAt)throw new Error('This answer was withdrawn and cannot be approved again.');
     r.approved=true;s.knowledge.push({id:`kb-${r.id}`,title:r.title,team:r.toTeam,source:'Approved team answer',content:r.answer,keywords:[topicOf(r.title)],groups:[...r.audience],updatedAt:now().slice(0,10),status:'current',approved:true,requestId:r.id});event(s,'knowledge_approved',person,r.projectId,r.id);
    }
   }
@@ -146,6 +147,17 @@ export function applyAction(s:Workspace,input:Action,providedResolution?:Resolut
   }else throw new Error('Unknown workspace action.');
  }
  s.processed=[...s.processed,a.actionId].slice(-500);return s;
+}
+export function withdrawApproval(s:Workspace,input:{userId:string;actionId:string;requestId?:string}):Workspace {
+ const person=people.find(p=>p.id===input.userId);if(!person)throw new Error('Choose a valid demo persona.');
+ if(s.processed.includes(input.actionId))return s;
+ const r=s.requests.find(r=>r.id===input.requestId);if(!r || r.toTeam!==person.team)throw new Error('Only the receiving team can update this request.');
+ if(r.kind!=='question'||!r.approved)throw new Error('Only an approved answer can be withdrawn.');
+ r.approved=false;
+ r.approvalWithdrawnAt=now();
+ s.knowledge=s.knowledge.filter(k=>k.requestId!==r.id);
+ event(s,'knowledge_withdrawn',person,r.projectId,r.id);
+ s.processed=[...s.processed,input.actionId].slice(-500);return s;
 }
 export function visibleState(s:Workspace,p:Person){
  const projects=s.projects.filter(project=>canSeeProject(project,p));const ids=new Set(projects.map(x=>x.id));

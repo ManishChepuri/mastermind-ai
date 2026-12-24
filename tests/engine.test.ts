@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, clean, eligibleKnowledge, parseAction, resolveQuestion, topicOf, visibleState } from '../lib/engine';
+import { applyAction, clean, eligibleKnowledge, parseAction, resolveQuestion, topicOf, visibleState, withdrawApproval } from '../lib/engine';
 import { seedWorkspace, people } from '../lib/data';
 import type { Action } from '../lib/types';
 import { getQuestionProvider, ProviderConfigurationError } from '../lib/providers';
@@ -204,4 +204,29 @@ test('presentation story stays a gap until Jordan approves it, then Priya reuses
  assert.equal(state.messages.at(-1)?.outcome,'answer');
  assert.deepEqual(state.messages.at(-1)?.citations,[`kb-${requestId}`]);
  assert.equal(state.requests.length,1);
+});
+
+test('receiving team withdrawal keeps the reply, removes its source, and reopens the gap for new asks',()=>{
+ const state=applyAction(seedWorkspace(),action({question}));
+ const request=state.requests[0];
+ const answer='Use the approved private connection.';
+ applyAction(state,action({action:'reply',userId:'jordan',requestId:request.id,answer,approve:true}));
+ assert.throws(()=>applyAction(state,action({action:'withdraw',userId:'jordan',requestId:request.id})));
+ assert.equal(request.approved,true);
+ assert.throws(()=>withdrawApproval(state,{userId:'priya',actionId:crypto.randomUUID(),requestId:request.id}),/Only the receiving team/);
+ const withdraw={userId:'jordan',actionId:crypto.randomUUID(),requestId:request.id};
+ withdrawApproval(state,withdraw);
+ withdrawApproval(state,withdraw);
+ assert.equal(state.events.filter(e=>e.type==='knowledge_withdrawn').length,1);
+ assert.equal(request.approved,false);
+ assert.ok(request.approvalWithdrawnAt);
+ assert.equal(request.status,'answered');
+ assert.equal(request.answer,answer);
+ const priya=people.find(p=>p.id==='priya')!;
+ assert.equal(visibleState(state,priya).knowledge.length,0);
+ assert.throws(()=>applyAction(state,action({action:'approve',userId:'jordan',requestId:request.id})),/cannot be approved again/);
+ applyAction(state,action({userId:'priya',question}));
+ assert.equal(state.messages.at(-1)?.outcome,'gap');
+ assert.equal(state.requests.length,2);
+ assert.notEqual(state.requests[1].id,request.id);
 });

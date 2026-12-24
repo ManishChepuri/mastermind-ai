@@ -1,6 +1,7 @@
 'use client';
 
 import type { Session } from '@supabase/supabase-js';
+import Link from 'next/link';
 import { BadgeCheck, FileText, FolderKanban, Inbox, LockKeyhole, RefreshCw, Send } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -59,6 +60,7 @@ function SignIn({ client, brand }: BrandProps & { client: LiveClient }) {
         {error && <p className="live-error" role="alert">{error}</p>}
         <button type="submit" className="button primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
+      <p className="live-demo-link">Just exploring? <Link href="/demo" prefetch={false}>Try the visitor demo</Link> without an account.</p>
     </section>
   </Entry>;
 }

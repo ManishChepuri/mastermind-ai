@@ -1,78 +1,90 @@
-# Using MasterMind throughout a project
+# Visitor demo
 
-MasterMind is the place employees return to when their existing project needs information or resources from another team. Start with a project, ask what is blocking your work, and follow the answer or request in the same workspace. The project itself and its delivery plan originate elsewhere.
+Open `/demo` to try MasterMind without an account, or choose **Try the visitor demo** on the pilot sign-in screen.
+Alex Chen, Jordan Lee, and Priya Shah share one fictional workspace in your browser.
+They are role switches, not pilot logins.
 
-This demo uses fictional people, project records, and policies. Source retrieval uses curated rules, Jira stories are simulated, and Azure services are not connected. Workflow changes are saved in the demo database.
+## Try the handoff
 
-This branch (`codex/impeccable-redesign`) presents the same workflow through a dark rail, ivory workspace, and a larger knowledge-network canvas. The original interface is preserved on `main`. The existing demo URL shows this alternative after publication. Pending handoff routes and answered nodes reflect stored request state.
+1. **Alex Chen:** Start in Fraud Scoring Service. Ask **Why do we need test and production environments?** and open its citation for an answer from existing knowledge.
+2. Still as Alex, ask **What access does our VM need to read restricted transaction data?**. MasterMind can't answer from the permitted examples, so it opens a simulated Jira story in Security Architecture.
+3. **Jordan Lee:** Use **Play as**, open **Team inbox → Incoming**, and select the request. Mark it in review, then write a fictional reply or choose **Use sample answer**. Send it and choose **Approve for knowledge reuse** in the answered request.
+4. **Priya Shah:** Return to Fraud Scoring Service and ask the same restricted-data question. The answer cites Jordan's approved reply, with no second story. **Insights → This workspace** shows the reuse event.
+5. **Jordan Lee:** Reopen the request in **Team inbox → Answered** and choose **Withdraw approval**. Jordan's original reply remains in the request and conversation history, but it no longer appears in Knowledge or answers new questions. Ask again as Priya to see a fresh handoff instead of reuse.
 
-## Your first visit
+**Demo guide** has shortcuts to Alex, Jordan, and Priya.
+The Alex and Priya shortcuts fill the question without sending it.
 
-1. Keep **Alex Chen** selected in the sidebar's **Demo persona** selector. The **Fraud Scoring Service** is already connected and shared with Fraud Engineering, so you can start asking immediately.
-2. Follow **How work moves here**: choose relevant teams, ask your question, and follow the answer. You can dismiss this guide and restore it from **Workflow & demo guide → Show workspace guidance**. Look at **Your team network**. This project selects Infrastructure Platform, Security Architecture, Network Engineering, Data Governance, and Observability. Use its settings control to adjust the relevant teams; selection never grants additional source access.
-3. In **Ask MasterMind**, choose **Why do we need test and production environments?** Open the citation to see the source, owner, and freshness. Existing documentation answers this question without interrupting another team.
-4. Ask **What access does our VM need to read restricted transaction data?** The available evidence cannot answer the required controls and approvals. A request goes to Security Architecture, carrying the project context and evidence already found.
-5. Open the linked request or **Project requests** to follow its **Sent to team → Team review → Answer received** progress. The receiving team answers in **Team inbox → Incoming**. Its response returns to the originating project conversation and request; **Read latest answer** opens it directly.
+## What is simulated
 
-For a different existing project, choose **Projects → Connect a project**, select a fictional project record. MasterMind opens its workspace and team-selection dialog immediately. Save the relevant teams, then choose **Share with team** when your team should use that workspace. This does not create a new project or ask you to brainstorm requirements.
+- Projects, people, source documents, and permission checks are fictional.
+  The example sources are bundled with the app, so demo persona filtering is not a security boundary.
+- Search matches topics using local rules, not an LLM.
+  Known gaps automatically route within the demo; unknown topics ask for clarification.
+  The pilot, by contrast, uses authenticated project permissions and explicit sharing consent.
+- The Jira board tracks the demo's own requests.
+  To watch a handoff across tabs, open `/demo?view=jira` in a second tab of the same browser profile.
+  That board reflects the workspace's state at its next refresh, within a few seconds.
+- **Infrastructure request** lets you review and simulate a Platform handoff.
+  Nothing is provisioned, and no ticket or message is sent outside the browser.
+- Demo actions don't call a backend, a provider, or a hosted database.
+  The page still needs to be served, and the shared styling may fetch public Google Fonts.
+  There's no per-action provider cost; hosting has not been set up or priced as part of this change.
 
-## When employees use each part
+## Where work is saved
 
-| Moment in the project | Where to go | What to do next |
-| --- | --- | --- |
-| Joining existing work | Projects and the project workspace | Open the shared project, inspect context, and confirm the relevant teams. |
-| A policy or integration question blocks work | Ask MasterMind | Ask the question; inspect cited evidence or follow the routed request. |
-| Another team needs your expertise | Team inbox → Incoming | Review context, mark the request in review if needed, and answer it. |
-| Your team is waiting on a response | Team inbox → Waiting for answers, or Project requests | Follow the existing request instead of sending a duplicate. |
-| The project needs an environment | Infrastructure request | Complete missing details, review the structured request, and submit it to Platform. |
-| A colleague asks the same resolved question | Ask MasterMind or Knowledge | Reuse an approved answer within its permitted audience. |
-| Reviewing collaboration activity | Insights | Inspect request volume, outstanding requests, answer reuse, and measured response times. |
+The visitor workspace uses IndexedDB on the current origin and browser profile.
+Switching roles, opening another tab, or reloading doesn't reset it.
+A different browser profile (or an independent private session) starts with its own copy of the fictional project.
+Tabs in the same profile share the workspace; different people using that same profile do not get separate copies.
+Closing a private session or clearing the site's data can remove its work.
+**Reset demo** replaces the saved workspace with the seed project, including for other visitor tabs on the same origin and profile.
+Use fictional inputs only; this isn't a place for sensitive or company data.
 
-Repeat this cycle during development, testing, and release work. MasterMind records questions and handoffs; it does not advance project stages, execute delivery tasks, or provision infrastructure. The answering team decides whether its response can become reusable knowledge. In this demo that audience is fixed to the requesting and answering teams.
+The authenticated pilot is still at `/` in live mode.
+It uses Supabase Auth and FastAPI, and demo roles cannot grant access to it.
+See the [pilot runbook](PILOT.md) for that environment.
+The older Sites demo on its own Worker retains its cookie-scoped D1 storage at `/`; it does not share records with `/demo`.
 
-## Three minute presentation
+## Run locally
 
-Use one browser and a fresh demo. **Workflow & demo guide** opens **How to use MasterMind**, with Alex, Jordan, and Priya shortcuts for this sequence. The Alex and Priya shortcuts prefill the question; send it to perform the step. Shortcuts preserve existing work. Keep the short sample response below ready to paste. Close any open dialog before changing personas through the sidebar. Persona switching lets one presenter show both sides of collaboration; it is not employee authentication.
+After `npm ci`, start native Next without a pilot configuration:
 
-| Time | Action | Point to explain |
-| --- | --- | --- |
-| 0:00–0:20 | Open Fraud Scoring Service as Alex. Show its five selected teams. | “The project already exists. This workspace connects the team to the information it needs.” |
-| 0:20–0:45 | Ask **Why do we need test and production environments?** Open its citation. | “We check permitted knowledge first. This answer requires no request.” |
-| 0:45–1:15 | Ask **What access does our VM need to read restricted transaction data?** Open the generated request. | “Missing detail becomes a focused question for Security, with context and a simulated Jira story.” |
-| 1:15–2:00 | Switch to Jordan Lee. Open **Team inbox → Incoming**, paste the response, check **Approve this answer for reuse**, and send. | “The owning team answers here. Approval makes the response reusable within the allowed audience.” |
-| 2:00–2:35 | Switch to Priya Shah, open Fraud Scoring Service, and ask the exact same access question. | “A colleague now gets the approved answer immediately. No second request is created.” |
-| 2:35–3:00 | Open **Insights**. | “These are the questions, requests, response time, and reuse events we just generated.” |
+```sh
+npm exec -- next dev --hostname 127.0.0.1 --port 3000
+```
 
-Fictional Security response:
+Open <http://127.0.0.1:3000/demo>.
+The visitor route requires no API URL, credentials, database migration, or provider configuration.
 
-> Use a private connection and a workload identity scoped to the approved dataset. Security Architecture and the data owner must approve restricted transaction access. Use synthetic records in development until approval is complete.
+## Verify two profiles locally
 
-For a longer demonstration, send Jordan's response without approving reuse first. Show that the response reaches the project, then choose **Approve for knowledge reuse** in the answered request before switching to Priya. This makes the separate response and knowledge-approval decisions explicit.
+Run the native production build and server below to include the live sign-in entry in the check.
+Use only the loopback placeholders shown; don't enter credentials or start the pilot backend for this visitor check.
+In a fresh checkout without a local `.env` override:
 
-## Infrastructure request extension
+```sh
+export NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_MASTERMIND_MODE=live
+export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:31943
+export NEXT_PUBLIC_MASTERMIND_API_URL=http://127.0.0.1:31944
+export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_local_placeholder
+npm run build:next
+npm run start:next -- --hostname 127.0.0.1 --port 31941
+```
 
-As Alex or Priya, open **Infrastructure request** from the project. Review the suggested development baseline: Ubuntu Linux, 2 CPU cores, 8 GB memory, and 50 GB storage. Keep or edit the business purpose and choose **Development isolated** and **internal** for a synthetic-data example.
+In another terminal at the repository root, run the smoke script with `chrome-devtools-axi` and installed Chrome.
+Use fresh directories so both profiles start empty:
 
-Choose **Review request**, inspect every field, then **Submit to Platform**. Switch to **Maya Okafor** and open **Team inbox** to review, mark in review, or answer the request. Platform receives a structured request with context; nothing is provisioned automatically. If the employee is uncertain about a policy or approval, they can ask MasterMind before submitting.
+```sh
+VISITOR_PROOF="$(mktemp -d)"
+visitor_stage() {
+  { cat tests/visitor-browser.mjs; printf '\nawait visitorJourney("%s", "http://127.0.0.1:31941");\n' "$2"; } |
+    CHROME_DEVTOOLS_AXI_SESSION="visitor-$(basename "$VISITOR_PROOF")-$1" \
+    CHROME_DEVTOOLS_AXI_USER_DATA_DIR="$VISITOR_PROOF/$1" chrome-devtools-axi run
+}
+visitor_stage a a-start && visitor_stage b b-independent && visitor_stage a a-revisit
+```
 
-## Demo checks and limits
-
-- Ask the same unanswered question twice: the second question links to the existing open request.
-- In a fresh demo, remove Security Architecture from the selected teams before asking the access question: the app asks to expand team selection before routing there.
-- Ask an unknown topic such as **What is the future of everything?** The app asks for clarification and sends no request to an invented owner.
-- **Connections** clearly distinguishes fictional source data, simulated Jira actions, and disconnected Azure services. Adding keys alone does not enable the unimplemented integrations.
-- Reloading preserves the workspace. Separate browsers/private sessions receive separate workspaces; use persona switching within one browser for the full handoff.
-- **Reset demo** starts a fresh browser session with the original project. It retains previous database records rather than deleting them.
-
-Use the supported example questions for the presentation. General language understanding, real source ingestion, source ACL synchronization, and live Jira integration remain future work in the [Azure handoff](AZURE_HANDOFF.md).
-
-## Live mock Jira handoff
-
-1. Keep the workspace in one browser tab and open `/?view=jira` in another tab in the same browser. The board refreshes every 2.5 seconds.
-2. As Alex, ask: “What access does our VM need to read restricted transaction data?”
-3. Chat explains missing evidence and automatically creates DEMO-301 assigned to Jordan Lee on Security. Show the story appear in To do on the board.
-4. Switch the board's demo persona to Jordan Lee. Open the story, choose Mark in review, close it: the card moves to In progress.
-5. Open it again, supply an answer, optionally approve reuse, and send. Close the dialog: the card moves to Done and Alex receives the answer.
-6. Ask the same question as Priya after approval: the existing answer is reused without another story.
-
-The board is explicitly simulated and shares durable request state with MasterMind. No external Jira account is needed. Current release is pushed directly to main; codex/impeccable-redesign retains the redesign branch. Original design remains available at commit 7f76e97.
+The check opens the demo from live sign-in, exercises all three roles, and verifies a second profile can't see or alter the first profile's work.
+It also checks that withdrawal keeps the original reply but stops future reuse, and that demo interactions don't make fetch or XHR calls.
+Stop the two Chrome sessions and the local Next server when finished.

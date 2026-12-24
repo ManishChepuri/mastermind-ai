@@ -1,10 +1,12 @@
 # Authenticated fictional pilot
 
-MasterMind runs in two separate modes.
-The original demo stays on Vinext/Cloudflare Workers with D1 and fictional personas.
 The authenticated pilot uses native Next.js for the web UI, FastAPI for live commands, and Supabase Auth and Postgres for identities, access control and persistence.
-A Next.js build does not include the Cloudflare D1 adapter.
-Native Next is for the pilot, not a replacement host for the demo: `/api/workspace` returns 404 in the native runtime, and it also returns 404 in live mode on a Worker.
+The live sign-in at `/` links to `/demo`, a separate visitor workspace with fictional personas and browser-only state.
+Visitor roles do not sign anyone in or grant pilot access.
+
+The original Sites demo stays on Vinext/Cloudflare Workers with D1.
+A native Next build does not include the D1 adapter: `/api/workspace` returns 404 under native Next and in live mode on a Worker.
+The [visitor demo](DEMO.md) does not rely on that API.
 
 ## Isolated local setup
 

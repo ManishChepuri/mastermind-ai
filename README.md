@@ -1,80 +1,76 @@
 # MasterMind
 
-MasterMind helps employees on existing projects find answers across teams, request missing information, and reuse approved team responses. It also guides infrastructure requests through a reviewable form. It does not brainstorm goals, plan projects, or provision resources.
-
-The interface uses a dark navigation rail, ivory canvas, Bricolage Grotesque headings, DM Sans body text, and an original red/gold CPU-chip logo.
+MasterMind helps people on existing projects find answers across teams, request missing information, and reuse approved replies.
+It guides infrastructure requests through review but never provisions resources.
 It is a fictional hackathon project, not an official Mastercard product.
 
-The [legacy Sites demo](https://mastermind.hello566104.chatgpt.site) is separate from the authenticated pilot.
-See [DESIGN.md](DESIGN.md) for visual tokens and [.impeccable/design.json](.impeccable/design.json) for component previews.
+## Try the visitor demo
 
-## What works today
+Open `/demo` to play Alex, Jordan, or Priya without signing in.
+Ask a question, hand it off, reply, and approve the answer for reuse.
+Withdrawing approval stops future reuse without deleting the original reply.
+Roles share your workspace, but different browser profiles start with separate copies.
 
-- Connect an existing fictional Jira project, review its teams immediately, and share the personal workspace when ready.
-- Follow the three-step workspace guide, track request progress, and open the latest team answer from a clear next action.
-- Retrieve curated source passages with citations and demo group permissions.
-- Route known knowledge gaps to the responsible team and create a **simulated** Jira story.
-- Answer requests from a receiving team's inbox; approve an answer for reuse by the requesting and answering teams.
-- Prepare, review, and submit infrastructure requests to Platform without provisioning anything.
-- Measure questions, open requests, answer reuse, and actual demo response times.
-- Persist activity in Cloudflare D1, isolated by a browser's HTTP-only demo cookie.
-
-Demo retrieval is deterministic topic matching over fictional Confluence, Microsoft Teams, and SharePoint records.
-The demo does not call Azure or create Jira tickets.
-The opt-in live workspace uses Supabase identity and project permissions, with FastAPI for scoped source ingestion, retrieval, and team requests.
-See [the authenticated pilot runbook](docs/PILOT.md) for the repeatable fictional-company seed, native Next production smoke and hosted prerequisites.
-The [pilot acceptance checklist](docs/PILOT_ACCEPTANCE.md) distinguishes independent local profiles, simulated providers and unverified hosted behavior.
-See [identity](docs/IDENTITY_FOUNDATION.md), [team requests](docs/TEAM_REQUESTS.md), and [retrieval and indexing](docs/LIVE_KNOWLEDGE.md) for the live API and provider contracts.
-The original D1 demo below continues to use the Worker build.
-
-## Run locally
-
-Use Node.js 22.13 or later and npm. From a new checkout:
+Use Node.js 22.13 or later and run from the repository root:
 
 ```sh
-git clone https://github.com/ManishChepuri/mastermind-ai.git
-cd mastermind-ai
+npm ci
+npm exec -- next dev --hostname 127.0.0.1 --port 3000
+```
+
+Open <http://127.0.0.1:3000/demo>.
+No backend, database setup, or API key is needed for the visitor route.
+See the [visitor walkthrough](docs/DEMO.md) for the full handoff and two-profile smoke test.
+
+## Three separate experiences
+
+| Entry point | Identity and state | Workflow |
+| --- | --- | --- |
+| Visitor demo at `/demo` | Fictional roles; IndexedDB in the current browser profile | Deterministic retrieval, simulated Jira and infrastructure requests; no backend or model calls |
+| Authenticated pilot at `/` in live mode | Supabase Auth and Postgres project permissions | FastAPI for scoped ingestion, retrieval and team requests |
+| [Legacy Sites demo](https://mastermind.hello566104.chatgpt.site) at `/` on its Worker | Fictional roles; cookie-scoped Cloudflare D1 workspace | Demo engine over `GET` and `POST /api/workspace` |
+
+`lib/engine.ts` implements the fictional workflow for both demos.
+`lib/browser-demo-workspace-client.ts` runs that workflow in the visitor's browser, while the Sites client uses its own API and repository.
+The demos don't share records, create pilot credentials or grant access to live projects.
+
+See the [pilot runbook](docs/PILOT.md) and [acceptance checklist](docs/PILOT_ACCEPTANCE.md) for the separate local pilot stack and hosted prerequisites.
+[Identity](docs/IDENTITY_FOUNDATION.md), [team requests](docs/TEAM_REQUESTS.md), and [retrieval and indexing](docs/LIVE_KNOWLEDGE.md) describe the live API contracts.
+[DESIGN.md](DESIGN.md) records the design tokens, including the original CPU-chip mark; the pre-redesign interface remains at `7f76e97`.
+
+## Run the legacy Sites demo locally
+
+The original D1 demo continues to use the Worker build.
+From a fresh checkout:
+
+```sh
 npm ci
 npm run build
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_gigantic_gressill.sql
 npm run dev
 ```
 
-Open [the local app](http://127.0.0.1:5173/). The initial build creates the local Wrangler configuration. Apply the migration once per fresh local database; do not replay it against an already initialized database. Development and built previews share `.wrangler/state`. The first workspace request seeds its fictional project.
-
-`npm start` previews the built Worker locally; use its printed URL. `npm run install:ci` is the starter's portable wrapper around a locked npm install. `.sites-runtime`, `.vinext`, `.wrangler`, `node_modules`, and build output are local artifacts, not source to commit.
-
-## Architecture
-
-| Layer | Current implementation |
-| --- | --- |
-| UI | React 19, TypeScript, Tailwind CSS, Next-compatible app routes |
-| Client data access | `DemoWorkspaceClient` in `lib/demo-workspace-client.ts` wraps the demo workspace API for the React UI |
-| Runtime | Vinext with Vite; deployable Cloudflare Worker through Sites |
-| API | `GET` and `POST /api/workspace` for persona views and workflow actions |
-| Workflow | `lib/engine.ts` with retrieval, routing, permissions, approvals, and event recording |
-| Storage | `WorkspaceRepository` backed by Cloudflare D1; JSON workspace plus optimistic revision checks |
-| Integrations | Async question-provider seam in `lib/providers.ts`; service contracts in `lib/adapters.ts`; explicit Azure/Jira placeholders |
-
-The client boundary retains snapshot polling, demo persona selection, cookie-scoped persistence, action errors and the existing workflow.
-It is exclusively a demo adapter.
-The separate live client uses verified identity and never falls back to persona IDs or demo data.
-
-The demo uses selectable fictional personas, not employee authentication. Separate browsers receive separate workspaces; switch personas within the same browser to demonstrate cross-team collaboration. Reset creates a new demo session and retains the previous database record. Production identity, retention policies, source ACL synchronization, and enterprise tenancy remain future work.
+Open <http://127.0.0.1:5173/>.
+The initial build creates the local Wrangler configuration.
+Apply the migration once per fresh local database; do not replay it against an already initialized database.
+Development and built previews share `.wrangler/state`; the first workspace request seeds its fictional project.
+`npm start` previews the built Worker locally at its printed URL.
+`npm run install:ci` is the starter's portable wrapper around a locked npm install.
 
 ## Verify and extend
 
 ```sh
 npm test
 npm run typecheck
-# With the local server running:
+npm run lint
+# With the local legacy Worker running:
 node tests/api.smoke.mjs
-npm run build
 ```
 
-Client tests cover request shapes and error propagation; the API smoke test exercises the client against the local demo service.
-Engine tests cover cited answers, gap routing, duplicate requests, idempotency, approval and audience checks, redaction, team selection, unknown ownership, personal workspaces, and infrastructure validation. Use the [demo walkthrough](docs/DEMO.md) for browser acceptance checks and the [Azure handoff](docs/AZURE_HANDOFF.md) for the integration work still required.
+Engine tests cover cited answers, gap routing, duplicate requests, idempotency, approval and withdrawal, audience checks, redaction, team selection, unknown ownership, personal workspaces, and infrastructure validation.
+Client tests cover request shapes and error propagation.
+Use the [demo walkthrough](docs/DEMO.md) for visitor browser checks and the [Azure handoff](docs/AZURE_HANDOFF.md) for legacy integration notes.
 
-Keep credentials server-side. `.env.example` lists planned configuration names; do not commit populated environment files or enter credentials into the demonstration UI. Deployment through Sites uses the declared D1 binding and production migration workflow; a local migration does not initialize a hosted database.
-
-The pre-redesign interface remains available at commit `7f76e97`.
+Do not commit populated environment files or enter credentials into either demo.
+`.sites-runtime`, `.vinext`, `.wrangler`, `node_modules`, and build output are local artifacts, not source to commit.
+A local D1 migration does not initialize a hosted database.

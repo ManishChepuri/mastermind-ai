@@ -15,6 +15,8 @@
   border-radius: 12px;
 }
 .live-sign-in { border-radius: 0 0 12px 12px; }
+.live-demo-link { margin: 20px 0 0; }
+.live-demo-link a { font-weight: 600; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .live-entry h1, .live-empty h1 {
   margin: 0 0 8px;
   font: 600 clamp(25px, 4vw, 34px)/1.12 var(--display);
