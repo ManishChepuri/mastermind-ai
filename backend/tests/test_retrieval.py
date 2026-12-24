@@ -1,11 +1,13 @@
 """Local passage selection and request contract checks; no external service required."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.retrieval import extractive_pick, passages
+from app.retrieval import Decision, Evidence, KnowledgeSource, Passage, extractive_pick, passages
 
 
 def test_passages_match_canonical_content_offsets():
@@ -35,3 +37,21 @@ def test_invalid_document_does_not_echo_input_and_ask_requires_identity():
         ask = client.post("/v1/ask", json={"project_id": document["project_id"], "question": "What is the procedure?"})
         assert ask.status_code == 401
         assert ask.json()["error"]["code"] == "unauthorized"
+
+
+def test_only_a_gap_routes_by_topic():
+    content = "Use separate test and production environments."
+    source = KnowledgeSource(id=uuid4(), project_id=uuid4(), organization_id=uuid4(), title="Environments",
+                             content=content, kind="policy", owner="Fraud Engineering", source_format="text",
+                             published_at=datetime.now(UTC), version=1, revision="a" * 64, index_status="ready")
+    evidence = [Evidence(source, Passage(0, len(content), content))]
+    quote = {"passage": 0, "quote": "separate test and production environments"}
+    answer = Decision.model_validate({"decision": "answer", "citations": [quote], "topic": "restricted_data"})
+    [match] = answer.verified(evidence, ["restricted_data"])
+    assert content[match.passage.start:match.passage.end] == quote["quote"]
+    for decision in ("clarify", "conflict", "access"):
+        assert Decision.model_validate({"decision": decision, "citations": [], "topic": "unlisted"}).verified(evidence, []) == []
+    assert Decision.model_validate({"decision": "gap", "citations": [], "topic": "restricted_data"}).verified(
+        evidence, ["restricted_data"]) == []
+    with pytest.raises(ValueError, match="routing topic"):
+        Decision.model_validate({"decision": "gap", "citations": [], "topic": "unlisted"}).verified(evidence, [])

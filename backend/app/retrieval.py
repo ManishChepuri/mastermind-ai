@@ -123,7 +123,8 @@ class Decision(BaseModel):
     topic: str | None
 
     def verified(self, evidence: list[Evidence], topics: list[str]) -> list[Evidence]:
-        if self.topic is not None and (self.decision != "gap" or self.topic not in topics):
+        # A topic only routes a genuine gap. Models sometimes echo one on other decisions; it is ignored there.
+        if self.decision == "gap" and self.topic is not None and self.topic not in topics:
             raise ValueError("Invalid routing topic")
         if bool(self.citations) != (self.decision == "answer"):
             raise ValueError("Invalid decision citations")
@@ -326,7 +327,7 @@ class AzureRetrieval:
                 "If subject, environment, or constraints are uncertain, use clarify. Do not guess at restricted content; "
                 "use access if the question requires permission-sensitive material you cannot safely address. "
                 "Only use gap for a specific question whose essential detail is genuinely absent. For gap, suggest one "
-                "of the supplied topic slugs only when the request clearly fits that topic. Otherwise topic is null. "
+                "of the supplied topic slugs only when the request clearly fits that topic. Otherwise, and for every other decision, topic is null. "
                 "For every non-answer, citations must be []. Do not use tools or write free text."
             )}, {"role": "user", "content": json.dumps({"question": question, "topics": topics,
                 "passages": [{"passage": i, "authority": item.source.kind, "text": item.passage.excerpt}
