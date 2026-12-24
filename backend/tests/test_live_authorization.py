@@ -30,6 +30,15 @@ def test_shared_project_and_revocation(monkeypatch):
             return response
 
         try:
+            # Check Auth and PostgREST configuration, not just the SQL grants behind it.
+            signup = http.post('/auth/v1/signup', headers={'apikey': public_key}, json={
+                'email': f'closed-signup-{uuid4()}@example.test', 'password': password,
+            })
+            if signup.is_success:
+                user = signup.json().get('user') or signup.json()
+                if user.get('id'):
+                    users.append(user['id'])
+            assert signup.status_code in (400, 422) and signup.json().get('error_code') == 'signup_disabled'
             for _ in range(3):
                 email = f'mastermind-{uuid4()}@example.test'
                 user = checked('POST', '/auth/v1/admin/users', headers=admin,
@@ -71,6 +80,11 @@ def test_shared_project_and_revocation(monkeypatch):
             assert ids(first) == {shared, private}
             assert ids(second) == {shared}
             assert ids(outsider) == set()
+            for request_headers in ({'apikey': public_key}, headers(first)):
+                denied = http.get('/rest/v1/jira_deliveries?select=request_id&limit=1', headers={
+                    **request_headers, 'Accept-Profile': 'mastermind_private',
+                })
+                assert denied.status_code == 406 and denied.json().get('code') == 'PGRST106'
             for user, expected in [(first, {shared, private}), (second, {shared}), (outsider, set())]:
                 response = api.get('/v1/me/projects', headers=headers(user))
                 assert response.status_code == 200
