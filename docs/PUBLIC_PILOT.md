@@ -5,6 +5,13 @@ It is a dedicated, shared fictional workspace: questions, uploads and replies ca
 Leave visitor entry disabled unless the dedicated Supabase, Azure and Jira sandbox boundaries below are in place.
 The separate demo-mode visitor deployment does not use this authentication or these providers, and live builds do not serve `/demo`.
 
+## Availability
+
+The hosted pilot is paused between owner-approved review windows to avoid Azure cost.
+Outside a window both pilot Azure apps, including the FastAPI API, are stopped with zero replicas, so the pilot cannot be used, and the always-on instant demo at <https://mastermind-demo-pi.vercel.app/> is the fallback.
+Do not publish the pilot URL as if it were always available; share it only for an approved window.
+While a window is open, the daily limits and the nightly reset below apply as usual.
+
 ## Entry and limits
 
 Apply the public-pilot migrations to the dedicated Supabase project, then enroll the fictional organization and its immutable seed document using trusted SQL.

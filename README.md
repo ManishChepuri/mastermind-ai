@@ -74,7 +74,7 @@ More detail is in the [visitor walkthrough](docs/DEMO.md).
 
 ## Connected pilot
 
-The pilot opens during scheduled review windows rather than all the time; outside one, use the instant demo.
+The pilot opens during scheduled review windows rather than all the time (see [availability](docs/PUBLIC_PILOT.md#availability)); outside one, use the instant demo.
 It's one shared fictional workspace, so don't enter real data; daily limits and a nightly reset apply.
 Screenshots for these steps are pending until a hosted capture is cleared for publication.
 
