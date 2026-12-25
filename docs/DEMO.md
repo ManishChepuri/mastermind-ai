@@ -9,7 +9,7 @@ They are role switches, not pilot logins.
 
 1. **Alex Chen:** Start in Fraud Scoring Service. Ask **Why do we need test and production environments?** and open its citation for an answer from existing knowledge.
 2. Still as Alex, ask **What access does our VM need to read restricted transaction data?**. MasterMind can't answer from the permitted examples, so it opens a simulated Jira story in Security Architecture.
-3. **Jordan Lee:** Use **Play as**, open **Team inbox → Incoming**, and select the request. Mark it in review, then write a fictional reply or choose **Use sample answer**. Send it and choose **Approve for knowledge reuse** in the answered request.
+3. **Jordan Lee:** Use **Play as**, open **Team inbox → Incoming**, and select the request. Write a fictional reply or choose **Use sample answer**, tick **Approve this answer for reuse**, and choose **Send answer**. If you send without ticking it, choose **Approve for knowledge reuse** in the answered request instead.
 4. **Priya Shah:** Return to Fraud Scoring Service and ask the same restricted-data question. The answer cites Jordan's approved reply, with no second story. **Insights → This workspace** shows the reuse event.
 5. **Jordan Lee:** Reopen the request in **Team inbox → Answered** and choose **Withdraw approval**. Jordan's original reply remains in the request and conversation history, but it no longer appears in Knowledge or answers new questions. Ask again as Priya to see a fresh handoff instead of reuse.
 
