@@ -1,13 +1,13 @@
-"""Nightly reset keeps working when Jira housekeeping fails. Jira runs through MockTransport."""
+"""Nightly reset and worker wake-ups keep working when Jira housekeeping fails. Jira runs through MockTransport."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import httpx
 
 from app.jira import SYNTHETIC_ORIGIN
-from app.pilot_maintenance import reset_pilot
+from app.pilot_maintenance import MAX_PASSES, reset_due, reset_pilot, wake
 from test_jira import SyntheticJira
 
 
@@ -127,3 +127,54 @@ def test_failed_jira_labels_stay_pending_and_never_pause_the_reset():
             assert database.phase is None
 
     asyncio.run(nights())
+
+
+def test_reset_starts_only_inside_the_nightly_window():
+    utc = timezone.utc
+    assert reset_due(datetime(2026, 12, 24, 5, 0, tzinfo=utc))
+    assert reset_due(datetime(2026, 12, 24, 5, 59, 59, tzinfo=utc))
+    assert not reset_due(datetime(2026, 12, 24, 4, 59, 59, tzinfo=utc))
+    assert not reset_due(datetime(2026, 12, 24, 6, 0, tzinfo=utc))
+    assert not reset_due(datetime(2026, 12, 24, 14, 0, tzinfo=utc))
+    # 00:15 in UTC-5 is 05:15 UTC.
+    assert reset_due(datetime(2026, 12, 24, 0, 15, tzinfo=timezone(-timedelta(hours=5))))
+
+
+class FakePilot:
+    def __init__(self, *, pending=False, work=0, jira=0):
+        self.pending, self.work, self.jira = pending, work, jira
+        self.calls: list[str] = []
+
+    async def reset_pending(self):
+        self.calls.append("pending")
+        return self.pending
+
+    async def reset(self):
+        self.calls.append("reset")
+        self.pending = False
+        return {"phase": "done"}
+
+    async def tick(self):
+        self.calls.append("tick")
+        ready = min(self.work, 2)
+        self.work -= ready
+        jira, self.jira = self.jira > 0, max(self.jira - 1, 0)
+        return {"index": {"ready": ready, "failed": 0, "no_longer_current": 0}, "jira_processed": jira}
+
+
+def test_wake_resets_only_when_nightly_and_due_or_already_interrupted():
+    utc = timezone.utc
+    night, day = datetime(2026, 12, 24, 5, 20, tzinfo=utc), datetime(2026, 12, 24, 14, 0, tzinfo=utc)
+    for nightly, now, pending, resets in ((True, night, False, True), (True, day, False, False), (False, night, False, False),
+                                          (False, day, True, True)):
+        pilot = FakePilot(pending=pending)
+        result = asyncio.run(wake(pilot, nightly=nightly, now=now))
+        assert result == {"reset": "done" if resets else None, "passes": 1}
+        assert pilot.calls == ["pending", *(["reset"] if resets else []), "tick"]
+
+
+def test_wake_drains_until_a_pass_finds_no_work_and_stays_bounded():
+    pilot = FakePilot(work=3, jira=1)
+    assert asyncio.run(wake(pilot, nightly=False, now=datetime.now(timezone.utc))) == {"reset": None, "passes": 3}
+    busy = FakePilot(work=100)
+    assert asyncio.run(wake(busy, nightly=False, now=datetime.now(timezone.utc)))["passes"] == MAX_PASSES

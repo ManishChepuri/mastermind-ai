@@ -1,0 +1,144 @@
+"""Scale-to-zero worker wake-ups: authorization, coalescing and the API's wake-up triggers. No cloud calls."""
+
+import asyncio
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import pilot_worker, worker_wake
+from app.main import app as api
+from app.pilot_worker import Drains, app as worker
+from app.worker_wake import WorkerWake
+
+TOKEN = "t" * 43
+
+
+def test_wake_up_requires_the_exact_token_and_never_echoes_failures(monkeypatch):
+    calls = []
+
+    async def drain(nightly):
+        calls.append(nightly)
+        if len(calls) == 2:
+            raise httpx.ConnectError("private provider detail")
+        return {"reset": None, "passes": 1}
+
+    monkeypatch.setattr(pilot_worker, "drains", Drains(drain))
+    client = TestClient(worker)
+    assert client.get("/healthz").json() == {"status": "ok"}
+    monkeypatch.setenv("MASTERMIND_WORKER_WAKE_TOKEN", "short")
+    assert client.post("/v1/wake", headers={"Authorization": "Bearer short"}).status_code == 401
+    monkeypatch.setenv("MASTERMIND_WORKER_WAKE_TOKEN", TOKEN)
+    for header in ({}, {"Authorization": TOKEN}, {"Authorization": f"Bearer {TOKEN}x"}, {"Authorization": "Bearer " + "u" * 43}):
+        assert client.post("/v1/wake", headers=header, json={"nightly": True}).status_code == 401
+    assert calls == []
+    good = {"Authorization": f"Bearer {TOKEN}"}
+    assert client.post("/v1/wake", headers=good, json={"nightly": "yes"}).status_code == 422
+    assert client.post("/v1/wake", headers=good, json={"nightly": False, "extra": 1}).status_code == 422
+    ok = client.post("/v1/wake", headers=good)
+    assert ok.status_code == 200 and ok.json() == {"reset": None, "passes": 1}
+    failed = client.post("/v1/wake", headers=good, json={"nightly": True})
+    assert failed.status_code == 503 and failed.json() == {"error": {"code": "maintenance_incomplete"}}
+    assert "private" not in failed.text
+    assert calls == [False, True]
+
+
+def test_concurrent_wake_ups_share_a_drain_that_started_after_them_but_nightly_always_runs():
+    async def scenario():
+        started, release, runs = asyncio.Event(), asyncio.Event(), []
+
+        async def drain(nightly):
+            runs.append(nightly)
+            if len(runs) == 1:
+                started.set()
+                await release.wait()
+            return {"run": len(runs)}
+
+        drains = Drains(drain)
+        first = asyncio.create_task(drains.run(False))
+        await started.wait()
+        # These arrive while the first drain may already have missed their work, so one more drain covers them all.
+        waiting = [asyncio.create_task(drains.run(False)) for _ in range(3)]
+        nightly = asyncio.create_task(drains.run(True))
+        await asyncio.sleep(0)
+        release.set()
+        results = [await first, *[await task for task in waiting], await nightly]
+        assert results[0] == {"run": 1}
+        assert results[1:4] == [{"run": 2}] * 3
+        assert results[4] == {"run": 3}
+        assert runs == [False, False, True]
+
+    asyncio.run(scenario())
+
+
+def test_api_wake_ups_never_wait_and_coalesce_into_one_follow_up():
+    async def scenario():
+        seen, gate = [], asyncio.Event()
+
+        async def handler(request):
+            seen.append((request.url, request.headers["authorization"], request.content))
+            await gate.wait()
+            return httpx.Response(200, json={})
+
+        wake = WorkerWake("https://worker.example", TOKEN, transport=httpx.MockTransport(handler))
+        # Requests made before the wake-up is sent are covered by it.
+        wake.request()
+        wake.request()
+        await asyncio.sleep(0.05)
+        assert len(seen) == 1
+        # Requests made while it is in flight share one follow-up.
+        for _ in range(3):
+            wake.request()
+        await asyncio.sleep(0.05)
+        assert len(seen) == 1
+        gate.set()
+        await wake.task
+        assert [str(url) for url, _, _ in seen] == ["https://worker.example/v1/wake"] * 2
+        assert {auth for _, auth, _ in seen} == {f"Bearer {TOKEN}"}
+        assert {body for _, _, body in seen} == {b'{"nightly":false}'}
+
+    asyncio.run(scenario())
+    with pytest.raises(ValueError):
+        WorkerWake("http://worker.example", TOKEN)
+    with pytest.raises(ValueError):
+        WorkerWake("https://worker.example", "short")
+
+
+class Recorder:
+    def __init__(self):
+        self.count = 0
+
+    def request(self):
+        self.count += 1
+
+
+def test_api_wakes_the_worker_on_start_and_after_successful_writes_but_not_questions(monkeypatch):
+    recorder = Recorder()
+    monkeypatch.setattr("app.main.worker_wake", lambda: recorder)
+    with TestClient(api) as client:
+        assert recorder.count == 1
+        assert client.get("/v1/health").status_code == 200
+        assert client.post("/v1/ask", headers={"Idempotency-Key": str(uuid4())}, json={}).status_code == 422
+        assert client.post("/v1/requests", json={}).status_code == 422
+        assert recorder.count == 1
+
+        @api.post("/v1/__test_write")
+        async def write():
+            return {}
+
+        try:
+            assert client.post("/v1/__test_write").status_code == 200
+            assert recorder.count == 2
+        finally:
+            api.router.routes.pop()
+
+
+def test_wake_up_is_disabled_until_configured(monkeypatch):
+    monkeypatch.delenv("MASTERMIND_WORKER_URL", raising=False)
+    monkeypatch.delenv("MASTERMIND_WORKER_WAKE_TOKEN", raising=False)
+    assert worker_wake.worker_wake() is None
+    monkeypatch.setenv("MASTERMIND_WORKER_URL", "https://worker.example")
+    monkeypatch.setenv("MASTERMIND_WORKER_WAKE_TOKEN", TOKEN)
+    configured = worker_wake.worker_wake()
+    assert configured is not None and configured is worker_wake.worker_wake()

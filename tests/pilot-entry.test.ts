@@ -99,3 +99,49 @@ test('visitor tokens stay server-side; proxy scope, logout, and stable browser q
   assert.deepEqual(bindings.map(v => v.p_persona), ['alex', 'jordan']);
   assert.equal(calls, 5);
 });
+
+test('only the configured cron secret can ask the worker for the nightly reset', async t => {
+  const cronSecret = 'c'.repeat(40);
+  const wakeToken = 'w'.repeat(43);
+  const worker = 'https://worker.example.test';
+  const env = { NEXT_PUBLIC_MASTERMIND_MODE: 'live', NEXT_PUBLIC_MASTERMIND_PUBLIC_PILOT: 'true', CRON_SECRET: cronSecret,
+    MASTERMIND_WORKER_WAKE_TOKEN: wakeToken, MASTERMIND_WORKER_URL: worker };
+  const before = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+    for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  const sent: { url: string; init?: RequestInit }[] = [];
+  let status = 200;
+  globalThis.fetch = async (input, init) => {
+    sent.push({ url: String(input), init });
+    return Response.json({ reset: 'done', passes: 1 }, { status });
+  };
+  const { runNightlyMaintenance } = await import('../lib/pilot-server');
+  const cron = (authorization?: string) => runNightlyMaintenance(new NextRequest(`${web}/api/pilot-maintenance`,
+    { headers: authorization ? { Authorization: authorization } : {} }));
+  for (const header of [undefined, cronSecret, `Bearer ${cronSecret}x`, `Bearer ${'d'.repeat(40)}`]) {
+    assert.equal((await cron(header)).status, 401);
+  }
+  assert.equal(sent.length, 0);
+  const ok = await cron(`Bearer ${cronSecret}`);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { status: 'done' });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, `${worker}/v1/wake`);
+  assert.equal(sent[0].init?.method, 'POST');
+  assert.equal(sent[0].init?.redirect, 'error');
+  assert.equal(new Headers(sent[0].init?.headers).get('authorization'), `Bearer ${wakeToken}`);
+  assert.equal(sent[0].init?.body, '{"nightly":true}');
+  status = 503;
+  assert.equal((await cron(`Bearer ${cronSecret}`)).status, 502);
+
+  for (const [name, value] of [['CRON_SECRET', 'short'], ['MASTERMIND_WORKER_WAKE_TOKEN', 'short'],
+    ['MASTERMIND_WORKER_URL', 'http://worker.example.test']] as const) {
+    process.env[name] = value;
+    assert.equal((await cron(`Bearer ${cronSecret}`)).status, 404);
+    Object.assign(process.env, env);
+  }
+});

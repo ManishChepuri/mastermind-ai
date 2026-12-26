@@ -19,13 +19,9 @@
     "jiraEmail": { "type": "secureString", "defaultValue": "" },
     "jiraToken": { "type": "secureString", "defaultValue": "" },
     "workspaceOrigin": { "type": "string", "defaultValue": "" },
-    "activateSchedules": { "type": "bool", "defaultValue": false }
+    "wakeToken": { "type": "secureString" }
   },
   "variables": {
-    "jobs": [
-      { "name": "mastermind-pilot-tick", "cron": "*/5 * * * *", "args": ["-m", "app.pilot_maintenance", "--tick"], "retries": 0 },
-      { "name": "mastermind-pilot-reset", "cron": "0 5 * * *", "args": ["-m", "app.pilot_maintenance"], "retries": 2 }
-    ],
     "supabaseEnv": [
       { "name": "SUPABASE_URL", "value": "[parameters('supabaseUrl')]" },
       { "name": "MASTERMIND_INDEX_SUPABASE_SERVICE_ROLE_KEY", "secretRef": "supabase-worker-key" },
@@ -46,38 +42,42 @@
       { "name": "JIRA_BASE_URL", "value": "[parameters('jiraOrigin')]" },
       { "name": "JIRA_EMAIL", "secretRef": "jira-email" },
       { "name": "JIRA_API_TOKEN", "secretRef": "jira-token" }
+    ],
+    "wakeEnv": [
+      { "name": "MASTERMIND_WORKER_WAKE_TOKEN", "secretRef": "wake-token" }
     ]
   },
   "resources": [
     {
-      "copy": { "name": "job", "count": "[length(variables('jobs'))]" },
-      "type": "Microsoft.App/jobs",
+      "type": "Microsoft.App/containerApps",
       "apiVersion": "2024-03-01",
-      "name": "[variables('jobs')[copyIndex()].name]",
+      "name": "mastermind-pilot-worker",
       "location": "[parameters('location')]",
       "identity": { "type": "SystemAssigned" },
       "properties": {
         "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
         "workloadProfileName": "Consumption",
         "configuration": {
-          "replicaTimeout": 240,
-          "replicaRetryLimit": "[variables('jobs')[copyIndex()].retries]",
-          "triggerType": "[if(parameters('activateSchedules'), 'Schedule', 'Manual')]",
-          "scheduleTriggerConfig": "[if(parameters('activateSchedules'), createObject('cronExpression', variables('jobs')[copyIndex()].cron, 'parallelism', 1, 'replicaCompletionCount', 1), json('null'))]",
-          "manualTriggerConfig": "[if(parameters('activateSchedules'), json('null'), createObject('parallelism', 1, 'replicaCompletionCount', 1))]",
-          "secrets": "[concat(createArray(createObject('name', 'supabase-worker-key', 'value', parameters('supabaseWorkerKey'))), if(parameters('jiraEnabled'), createArray(createObject('name', 'jira-email', 'value', parameters('jiraEmail')), createObject('name', 'jira-token', 'value', parameters('jiraToken'))), json('[]')))]"
+          "activeRevisionsMode": "Single",
+          "ingress": { "external": true, "targetPort": 8000, "transport": "http", "allowInsecure": false },
+          "secrets": "[concat(createArray(createObject('name', 'supabase-worker-key', 'value', parameters('supabaseWorkerKey')), createObject('name', 'wake-token', 'value', parameters('wakeToken'))), if(parameters('jiraEnabled'), createArray(createObject('name', 'jira-email', 'value', parameters('jiraEmail')), createObject('name', 'jira-token', 'value', parameters('jiraToken'))), json('[]')))]"
         },
         "template": {
           "containers": [
             {
               "name": "pilot-worker",
               "image": "[parameters('image')]",
-              "command": ["python"],
-              "args": "[variables('jobs')[copyIndex()].args]",
+              "command": ["python", "-m", "uvicorn"],
+              "args": ["app.pilot_worker:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"],
               "resources": { "cpu": 0.25, "memory": "0.5Gi" },
-              "env": "[concat(variables('supabaseEnv'), if(parameters('jiraEnabled'), variables('jiraEnv'), json('[]')))]"
+              "env": "[concat(variables('supabaseEnv'), variables('wakeEnv'), if(parameters('jiraEnabled'), variables('jiraEnv'), json('[]')))]"
             }
-          ]
+          ],
+          "scale": {
+            "minReplicas": 0,
+            "maxReplicas": 1,
+            "rules": [{ "name": "wake-ups", "http": { "metadata": { "concurrentRequests": "10" } } }]
+          }
         }
       }
     }

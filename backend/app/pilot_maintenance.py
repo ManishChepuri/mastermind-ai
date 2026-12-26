@@ -1,11 +1,13 @@
-"""Reset the enrolled fictional pilot. Run only in the separate scheduled operator job."""
+"""Reset and tick the enrolled fictional pilot. Run only in the separate maintenance worker, never in FastAPI."""
 
 import argparse
 import asyncio
 import json
 import os
 import re
-from dataclasses import asdict
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, time
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -122,30 +124,85 @@ async def reset_pilot(queue: JiraQueue, provider: httpx.AsyncClient, azure: Azur
                 pass
 
 
-async def run(*, tick: bool) -> dict:
+@dataclass
+class PilotMaintenance:
+    """Scoped clients for one maintenance pass over the enrolled pilot."""
+    queue: JiraQueue
+    database: httpx.AsyncClient
+    provider: httpx.AsyncClient
+    azure: AzureRetrieval
+    org: UUID
+    jira: JiraCloud | None
+
+    async def tick(self) -> dict:
+        async with asyncio.timeout(145):
+            report = await index_batch(self.database, self.provider, origin=self.queue.origin, headers=self.queue.headers,
+                                       azure=self.azure, limit=2, pilot_organization=self.org)
+            receipt = await deliver_once(self.queue, self.jira, pilot_organization=self.org) if self.jira else None
+        return {"index": asdict(report), "jira_processed": receipt is not None}
+
+    async def reset(self) -> dict:
+        return await reset_pilot(self.queue, self.provider, self.azure, self.org, self.jira)
+
+    async def reset_pending(self) -> bool:
+        pending = await self.queue.rpc("pilot_reset_pending", p_org=str(self.org))
+        if not isinstance(pending, bool):
+            raise ValueError("Invalid pilot reset status")
+        return pending
+
+
+@asynccontextmanager
+async def maintenance():
     org = UUID(os.environ["MASTERMIND_PILOT_ORGANIZATION_ID"])
     key = os.environ["MASTERMIND_INDEX_SUPABASE_SERVICE_ROLE_KEY"]
     if not key:
-        raise ValueError("Missing scheduled worker credential")
+        raise ValueError("Missing pilot worker credential")
     azure = AzureRetrieval.from_environment(indexing=True)
     options = {"timeout": 8, "follow_redirects": False, "trust_env": False}
     jira_enabled = os.getenv("MASTERMIND_JIRA_MODE") == "sandbox"
     auth = (os.environ["JIRA_EMAIL"], os.environ["JIRA_API_TOKEN"]) if jira_enabled else None
     if auth and not all(auth):
-        raise ValueError("Missing scheduled Jira credential")
+        raise ValueError("Missing pilot worker Jira credential")
     async with (httpx.AsyncClient(**options) as database, httpx.AsyncClient(**options) as provider,
                 httpx.AsyncClient(**options, auth=auth, headers={"Accept": "application/json"}) as jira_client,
                 azure.authorized() as authorized):
         queue = JiraQueue(database, os.environ["SUPABASE_URL"], key)
         jira = JiraCloud(jira_client, os.environ["JIRA_BASE_URL"], os.environ["MASTERMIND_JIRA_WORKSPACE_ORIGIN"],
                          project_key=os.environ["JIRA_PROJECT_KEY"]) if jira_enabled else None
-        if tick:
-            async with asyncio.timeout(145):
-                report = await index_batch(database, provider, origin=queue.origin, headers=queue.headers,
-                                           azure=authorized, limit=2, pilot_organization=org)
-                receipt = await deliver_once(queue, jira, pilot_organization=org) if jira else None
-            return {"index": asdict(report), "jira_processed": receipt is not None}
-        return await reset_pilot(queue, provider, authorized, org, jira)
+        yield PilotMaintenance(queue, database, provider, authorized, org, jira)
+
+
+async def run(*, tick: bool) -> dict:
+    async with maintenance() as pilot:
+        return await pilot.tick() if tick else await pilot.reset()
+
+
+# A daily Vercel Hobby cron asks for the nightly reset at 05:00 UTC and may fire at any point in that hour.
+# The reset only starts inside this window, so a stray or late request never wipes the day's activity.
+RESET_WINDOW = (time(5, 0), time(6, 0))
+# Bounds one wake-up so the worker scales back to zero promptly; anything left over waits for the next wake-up.
+MAX_PASSES = 6
+# Errors that a later wake-up can clear.
+TRANSIENT = (ValueError, TypeError, httpx.HTTPError, httpx.InvalidURL, TimeoutError)
+
+
+def reset_due(now: datetime) -> bool:
+    return RESET_WINDOW[0] <= now.astimezone(UTC).time() < RESET_WINDOW[1]
+
+
+async def wake(pilot: PilotMaintenance, *, nightly: bool, now: datetime) -> dict:
+    """Resume an unfinished reset or run the nightly one when due, then drain index and Jira work."""
+    result: dict = {"reset": None, "passes": 0}
+    # The database records the reset day, so a repeated nightly request returns "done" without a second reset.
+    # An interrupted reset keeps writes paused, so any wake-up resumes it from its durable phase.
+    if await pilot.reset_pending() or (nightly and reset_due(now)):
+        result["reset"] = (await pilot.reset())["phase"]
+    while result["passes"] < MAX_PASSES:
+        result["passes"] += 1
+        report = await pilot.tick()
+        if not report["jira_processed"] and not any(report["index"].values()):
+            break
+    return result
 
 
 def main() -> int:
@@ -154,9 +211,9 @@ def main() -> int:
     args = parser.parse_args()
     try:
         report = asyncio.run(run(tick=args.tick))
-    except (KeyError, ValueError, TypeError, httpx.HTTPError, httpx.InvalidURL, TimeoutError):
+    except (KeyError, *TRANSIENT):
         # SQL and provider exceptions can contain private content or credential details.
-        print("Pilot job did not complete. Check the scoped settings and retry the job.")
+        print("Pilot maintenance did not complete. Check the scoped settings and retry.")
         return 1
     print(json.dumps(report))
     return 0

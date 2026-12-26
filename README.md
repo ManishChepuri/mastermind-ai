@@ -11,7 +11,7 @@ It's a fictional hackathon project, not an official Mastercard product, and ever
 
 | | Instant demo | Connected pilot |
 | --- | --- | --- |
-| Where | <https://mastermind-demo-pi.vercel.app/> | Opens during scheduled review windows |
+| Where | <https://mastermind-demo-pi.vercel.app/> | <https://mastermind-connected-pilot.vercel.app/> |
 | Sign-in | None; switch roles with **Play as** | **Try as Alex**, **Jordan** or **Priya** |
 | Your work | Your own workspace, saved in this browser | One shared fictional workspace, reset nightly |
 | Answers | Local rules over bundled fictional sources | Azure AI Search and Azure OpenAI, with verified citations |
@@ -74,14 +74,15 @@ More detail is in the [visitor walkthrough](docs/DEMO.md).
 
 ## Connected pilot
 
-The pilot opens during scheduled review windows rather than all the time (see [availability](docs/PUBLIC_PILOT.md#availability)); outside one, use the instant demo.
+The pilot is always available at <https://mastermind-connected-pilot.vercel.app/>.
+It sleeps when no one is using it, so after a quiet period the page shows **Waking up the live pilot** for about 20 seconds before the workspace opens (see [availability](docs/PUBLIC_PILOT.md#availability)).
 It's one shared fictional workspace, so don't enter real data; daily limits and a nightly reset apply.
 Screenshots for these steps are pending until a hosted capture is cleared for publication.
 
 1. **Try as Alex.** Open **Fraud Scoring Service** and ask **Why do we need test and production environments?**; the answer quotes and cites the exact passage it came from.
 2. Still as Alex, tick **Send to the verified owner if no answer is found** and ask the restricted-data question; with no permitted evidence, it goes to Security Architecture (or review it and choose **Send team request**).
 3. **Sign out**, then **Try as Jordan.** Open the request in **Team inbox**, write a reply with **Send reply**, and approve it with **Approve version 1**.
-4. **Sign out**, then **Try as Priya.** Ask the same question; once the approval is indexed (usually within a few minutes), the answer cites Jordan's reply instead of opening a new request.
+4. **Sign out**, then **Try as Priya.** Ask the same question; once the approval is indexed (usually within a minute), the answer cites Jordan's reply instead of opening a new request.
 5. **As Alex again**, choose **Infrastructure request**, fill in a fictional Platform request, then **Review request** and **Submit to Platform**.
 
 When the connected pilot is running with Jira delivery enabled, submitting a Platform infrastructure request queues a real issue in our private Jira sandbox.
@@ -96,7 +97,7 @@ Security questions stay in **Team inbox**, where Jordan replies and approves; Ji
 
 - Daily limits per UTC day, per visitor and for the whole pilot: 6 and 30 new questions; 2 and 8 uploads and newly approved replies combined; 1 and 4 Jira issues.
 - A reset at 05:00 UTC puts the workspace back to its fictional starting point; it doesn't delete Jira issues, and it doesn't refill that day's limits.
-- The first request after a quiet period can be slow while the API starts up.
+- After a quiet period the pilot takes about 20 seconds to wake up, and the page tells you while it waits.
 - A Platform request is reviewed, never provisioned, and no access is granted.
 - Only invited reviewers can open the Jira sandbox; there's no shared Jira login.
 
@@ -118,7 +119,8 @@ flowchart TB
     D --> E["5 · Supabase Auth + Postgres"]
     D --> F["6 · Azure AI Search"]
     D --> G["7 · Azure OpenAI"]
-    E -- queue --> H["8 · Scheduled jobs"]
+    D -- wake --> H["8 · Maintenance worker"]
+    E -- queue --> H
     H -- index --> F
     H --> I["9 · Jira Cloud sandbox"]
   end
@@ -147,7 +149,7 @@ flowchart TB
 #### 4 · FastAPI on Azure Container Apps
 
 - **What it does:** the Python API for questions, uploads, cited answers, team requests, replies and approvals; it checks the sign-in on every call and uses idempotency keys so a retried click never creates duplicates.
-- **Why we chose it:** Python suits search and model work, and Container Apps can scale to zero when idle, at the cost of a slow first request.
+- **Why we chose it:** Python suits search and model work, and Container Apps scales it to zero when idle, at the cost of a short wake-up after a quiet period.
 
 #### 5 · Supabase Auth + Postgres
 
@@ -164,10 +166,10 @@ flowchart TB
 - **What it does:** creates the embeddings used by search and drafts the answer from the retrieved evidence.
 - **Why we chose it:** MasterMind keeps only exact, verified quotes as citations, and withholds the whole answer if a source has changed, so a model mistake means no answer rather than a wrong citation.
 
-#### 8 · Scheduled jobs (Container Apps Jobs)
+#### 8 · Maintenance worker (Container Apps)
 
-- **What it does:** every 5 minutes, indexes newly approved replies and delivers queued Jira issues; at 05:00 UTC, resets the fictional data.
-- **Why we chose it:** there's no always-on worker to pay for, and only the jobs hold search-write and Jira credentials, so the public API never does.
+- **What it does:** wakes when the API queues work, to index uploads and newly approved replies and deliver Jira issues, and once a day between 05:00 and 06:00 UTC, when a Vercel cron asks it to reset the fictional data; it sleeps the rest of the time.
+- **Why we chose it:** nothing runs while no one is using the pilot, and only the worker holds search-write and Jira credentials, so the public API never does.
 
 #### 9 · Jira Cloud sandbox
 
@@ -178,6 +180,7 @@ flowchart TB
 
 The instant demo has no per-visit cost: it makes no backend or provider calls, and all the work happens in the visitor's browser.
 The pilot uses free tiers and scale-to-zero where they're available, and the whole-pilot daily limits cap the pay-per-use Azure OpenAI calls.
+Both Container Apps scale to zero when idle, and light use stays inside their monthly free grant; the Azure OpenAI tokens for one question cost a small fraction of a cent.
 Free tiers and scale-to-zero don't guarantee a $0 bill, which is why those limits are per day and shared across every visitor.
 
 ## Where it came from

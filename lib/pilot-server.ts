@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isSupabasePublicKey, trustedLiveOrigin } from './live-config';
@@ -146,5 +146,36 @@ export async function handlePilot(request: NextRequest, parts: string[]) {
       headers: { ...privateHeaders, 'Content-Type': 'application/json' } });
   } catch {
     return problem(503, 'pilot_unavailable');
+  }
+}
+
+function sameSecret(given: string, expected: string) {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Vercel's daily cron calls this between 05:00 and 06:00 UTC with CRON_SECRET as a bearer token.
+// It wakes the scale-to-zero worker for the nightly reset; the worker refuses a reset outside that hour.
+export async function runNightlyMaintenance(request: NextRequest) {
+  const secret = process.env.CRON_SECRET ?? '';
+  const token = process.env.MASTERMIND_WORKER_WAKE_TOKEN ?? '';
+  let worker: string;
+  try {
+    worker = trustedLiveOrigin(process.env.MASTERMIND_WORKER_URL ?? '', false);
+  } catch {
+    return problem(404, 'not_found');
+  }
+  if (!publicPilotEnabled || secret.length < 32 || token.length < 32) return problem(404, 'not_found');
+  if (!sameSecret(request.headers.get('authorization') ?? '', `Bearer ${secret}`)) return problem(401, 'unauthorized');
+  try {
+    // The worker answers once the reset and queued work finish, within the 300-second function limit.
+    const response = await fetch(`${worker}/v1/wake`, { method: 'POST', cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.timeout(290_000), body: JSON.stringify({ nightly: true }),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+    await response.body?.cancel();
+    return response.ok ? NextResponse.json({ status: 'done' }, { headers: privateHeaders }) : problem(502, 'maintenance_incomplete');
+  } catch {
+    return problem(502, 'worker_unavailable');
   }
 }

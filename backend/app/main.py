@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import os
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -20,8 +21,18 @@ from .question_history import QuestionEntry, QuestionHistory, StoredQuestion, fi
 from .retrieval import Passage, extractive_pick, passages
 from .supabase import ServiceError, SupabaseSession, trusted_origin, unavailable, verified_session
 from .team_requests import router as team_requests_router
+from .worker_wake import worker_wake
 
-app = FastAPI(title="MasterMind live API", version="0.4.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # A cold start means the pilot was idle: let the worker resume an interrupted reset and retry leftover work.
+    if wake := worker_wake():
+        wake.request()
+    yield
+
+
+app = FastAPI(title="MasterMind live API", version="0.4.0", lifespan=lifespan)
 app.include_router(team_requests_router)
 
 if web_origin := os.environ.get("MASTERMIND_WEB_ORIGIN"):
@@ -94,6 +105,9 @@ async def prevent_caching(request: Request, call_next):
     response = await call_next(request)
     if request.url.path.startswith("/v1/"):
         response.headers["Cache-Control"] = "no-store"
+        # Uploads, approvals, withdrawals and Jira requests queue worker jobs. Questions never do.
+        if request.method == "POST" and response.status_code < 400 and request.url.path != "/v1/ask" and (wake := worker_wake()):
+            wake.request()
     return response
 
 
