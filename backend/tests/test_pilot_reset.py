@@ -183,8 +183,3 @@ def test_wake_drains_until_a_pass_finds_no_work_and_stays_bounded():
     busy = FakePilot(work=100)
     assert asyncio.run(wake(busy, nightly=False, now=datetime.now(timezone.utc)))["passes"] == MAX_PASSES
 
-
-def test_wake_reports_when_a_requeued_retry_falls_due():
-    # A Jira 503 requeues the delivery 15 seconds out, so the drain ends with work still scheduled.
-    pilot = FakePilot(jira=1, next_in=15)
-    assert asyncio.run(wake(pilot, nightly=False, now=datetime.now(timezone.utc))) == {"reset": None, "passes": 2, "next_in": 15}

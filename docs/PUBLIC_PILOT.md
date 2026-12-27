@@ -94,7 +94,7 @@ It then ticks until a pass finds no work, at most six passes: each tick is bound
 The worker answers when that drain finishes, within 225 seconds, so the open request keeps its replica running until the work is done; it then scales back to zero.
 The answer includes `next_in`, the seconds until the next Jira retry, Jira status check or index retry falls due, or null when none waits.
 Concurrent wake-ups share one drain, and a wake-up that arrives during a drain gets one more.
-A failed drain returns 503 without details and the next wake-up retries it.
+A failed drain returns 503 without details; FastAPI retries it after 15, 30 and 60 seconds, and after that the next wake-up retries it.
 
 These callers wake it, each holding only the wake-up token:
 

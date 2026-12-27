@@ -82,7 +82,7 @@ def test_api_wake_ups_never_wait_and_coalesce_into_one_follow_up():
         async def handler(request):
             seen.append((request.url, request.headers["authorization"], request.content))
             await gate.wait()
-            return httpx.Response(200, json={})
+            return httpx.Response(200, json={"reset": None, "passes": 1, "next_in": None})
 
         wake = WorkerWake("https://worker.example", TOKEN, transport=httpx.MockTransport(handler))
         # Requests made before the wake-up is sent are covered by it.
@@ -176,6 +176,32 @@ def test_a_write_during_a_follow_up_wait_wakes_the_worker_at_once_and_distant_wo
         assert len(sent) == 2
 
     asyncio.run(scenario())
+
+
+def test_a_failed_wake_up_is_retried_until_the_worker_answers_and_then_gives_up(monkeypatch):
+    monkeypatch.setattr(worker_wake, "FOLLOW_UP_MIN", 0.02)
+
+    async def scenario(answers):
+        sent = []
+
+        async def handler(request):
+            sent.append(request)
+            answer = answers[min(len(sent), len(answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        wake = WorkerWake("https://worker.example", TOKEN, transport=httpx.MockTransport(handler))
+        wake.request()
+        await asyncio.wait_for(wake.task, 5)
+        return len(sent)
+
+    # A drain that hit a transient error, then a cold-start connection failure, still leaves its requeued work to a retry.
+    recovered = [httpx.Response(503, json={"error": {"code": "maintenance_incomplete"}}), httpx.ConnectError("starting"),
+                 httpx.Response(200, json={"reset": None, "passes": 1, "next_in": None})]
+    assert asyncio.run(scenario(recovered)) == 3
+    # A worker that keeps failing stops being retried after three attempts, until the next write or API start.
+    assert asyncio.run(scenario([httpx.Response(503, json={})])) == 1 + worker_wake.FAILED_RETRIES
 
 
 class Recorder:

@@ -178,6 +178,13 @@ def test_reset_archives_lost_jira_response_without_recreating_and_restores_seed(
                 # Unindexed sources are due now; another organization has nothing waiting.
                 assert await queue.rpc('pilot_next_work_seconds', p_org=f['org'], **schedule) == 0
                 assert await queue.rpc('pilot_next_work_seconds', p_org=str(uuid4()), **schedule) is None
+                for row in sources:
+                    assert await queue.rpc('record_knowledge_index_job', p_source=row['id'], p_revision=row['revision'],
+                                           p_profile=azure.profile, p_ready=False) is True
+                # Failed index attempts wait an hour, so the earliest work is the first delivery's Jira retry or
+                # status check, which the delivery schedule puts at most 15 minutes out; the quota-failed one never returns.
+                assert 0 < await queue.rpc('pilot_next_work_seconds', p_org=f['org'], **schedule) <= 900
+                assert await queue.rpc('pilot_next_work_seconds', p_org=f['org'], **{**schedule, 'p_mode': None}) > 3500
                 # Fast-forward just the fixture's drain clock; the actual worker still takes/reacquires its lease.
                 assert await queue.rpc('pilot_reset_pending', p_org=f['org']) is False
                 assert await queue.rpc('pilot_reset_pending', p_org=str(uuid4())) is None
