@@ -141,8 +141,8 @@ def test_reset_starts_only_inside_the_nightly_window():
 
 
 class FakePilot:
-    def __init__(self, *, pending=False, work=0, jira=0):
-        self.pending, self.work, self.jira = pending, work, jira
+    def __init__(self, *, pending=False, work=0, jira=0, next_in=None):
+        self.pending, self.work, self.jira, self.next_in = pending, work, jira, next_in
         self.calls: list[str] = []
 
     async def reset_pending(self):
@@ -161,6 +161,10 @@ class FakePilot:
         jira, self.jira = self.jira > 0, max(self.jira - 1, 0)
         return {"index": {"ready": ready, "failed": 0, "no_longer_current": 0}, "jira_processed": jira}
 
+    async def next_work_in(self):
+        self.calls.append("next")
+        return self.next_in
+
 
 def test_wake_resets_only_when_nightly_and_due_or_already_interrupted():
     utc = timezone.utc
@@ -169,12 +173,18 @@ def test_wake_resets_only_when_nightly_and_due_or_already_interrupted():
                                           (False, day, True, True)):
         pilot = FakePilot(pending=pending)
         result = asyncio.run(wake(pilot, nightly=nightly, now=now))
-        assert result == {"reset": "done" if resets else None, "passes": 1}
-        assert pilot.calls == ["pending", *(["reset"] if resets else []), "tick"]
+        assert result == {"reset": "done" if resets else None, "passes": 1, "next_in": None}
+        assert pilot.calls == ["pending", *(["reset"] if resets else []), "tick", "next"]
 
 
 def test_wake_drains_until_a_pass_finds_no_work_and_stays_bounded():
     pilot = FakePilot(work=3, jira=1)
-    assert asyncio.run(wake(pilot, nightly=False, now=datetime.now(timezone.utc))) == {"reset": None, "passes": 3}
+    assert asyncio.run(wake(pilot, nightly=False, now=datetime.now(timezone.utc))) == {"reset": None, "passes": 3, "next_in": None}
     busy = FakePilot(work=100)
     assert asyncio.run(wake(busy, nightly=False, now=datetime.now(timezone.utc)))["passes"] == MAX_PASSES
+
+
+def test_wake_reports_when_a_requeued_retry_falls_due():
+    # A Jira 503 requeues the delivery 15 seconds out, so the drain ends with work still scheduled.
+    pilot = FakePilot(jira=1, next_in=15)
+    assert asyncio.run(wake(pilot, nightly=False, now=datetime.now(timezone.utc))) == {"reset": None, "passes": 2, "next_in": 15}

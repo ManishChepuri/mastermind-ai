@@ -1,6 +1,8 @@
 """Scale-to-zero worker wake-ups: authorization, coalescing and the API's wake-up triggers. No cloud calls."""
 
 import asyncio
+import time
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -18,11 +20,11 @@ TOKEN = "t" * 43
 def test_wake_up_requires_the_exact_token_and_never_echoes_failures(monkeypatch):
     calls = []
 
-    async def drain(nightly):
+    async def drain(nightly, now):
         calls.append(nightly)
         if len(calls) == 2:
             raise httpx.ConnectError("private provider detail")
-        return {"reset": None, "passes": 1}
+        return {"reset": None, "passes": 1, "next_in": None}
 
     monkeypatch.setattr(pilot_worker, "drains", Drains(drain))
     client = TestClient(worker)
@@ -37,7 +39,7 @@ def test_wake_up_requires_the_exact_token_and_never_echoes_failures(monkeypatch)
     assert client.post("/v1/wake", headers=good, json={"nightly": "yes"}).status_code == 422
     assert client.post("/v1/wake", headers=good, json={"nightly": False, "extra": 1}).status_code == 422
     ok = client.post("/v1/wake", headers=good)
-    assert ok.status_code == 200 and ok.json() == {"reset": None, "passes": 1}
+    assert ok.status_code == 200 and ok.json() == {"reset": None, "passes": 1, "next_in": None}
     failed = client.post("/v1/wake", headers=good, json={"nightly": True})
     assert failed.status_code == 503 and failed.json() == {"error": {"code": "maintenance_incomplete"}}
     assert "private" not in failed.text
@@ -48,7 +50,7 @@ def test_concurrent_wake_ups_share_a_drain_that_started_after_them_but_nightly_a
     async def scenario():
         started, release, runs = asyncio.Event(), asyncio.Event(), []
 
-        async def drain(nightly):
+        async def drain(nightly, now):
             runs.append(nightly)
             if len(runs) == 1:
                 started.set()
@@ -56,11 +58,12 @@ def test_concurrent_wake_ups_share_a_drain_that_started_after_them_but_nightly_a
             return {"run": len(runs)}
 
         drains = Drains(drain)
-        first = asyncio.create_task(drains.run(False))
+        now = datetime.now(UTC)
+        first = asyncio.create_task(drains.run(False, now))
         await started.wait()
         # These arrive while the first drain may already have missed their work, so one more drain covers them all.
-        waiting = [asyncio.create_task(drains.run(False)) for _ in range(3)]
-        nightly = asyncio.create_task(drains.run(True))
+        waiting = [asyncio.create_task(drains.run(False, now)) for _ in range(3)]
+        nightly = asyncio.create_task(drains.run(True, now))
         await asyncio.sleep(0)
         release.set()
         results = [await first, *[await task for task in waiting], await nightly]
@@ -103,6 +106,76 @@ def test_api_wake_ups_never_wait_and_coalesce_into_one_follow_up():
         WorkerWake("http://worker.example", TOKEN)
     with pytest.raises(ValueError):
         WorkerWake("https://worker.example", "short")
+
+
+def test_a_nightly_wake_up_is_judged_by_its_arrival_not_by_when_its_drain_starts(monkeypatch):
+    async def scenario():
+        release, seen = asyncio.Event(), []
+
+        async def drain(nightly, now):
+            seen.append((nightly, now, datetime.now(UTC)))
+            if not nightly:
+                await release.wait()
+            return {"reset": None, "passes": 1, "next_in": None}
+
+        monkeypatch.setattr(pilot_worker, "drains", Drains(drain))
+        monkeypatch.setenv("MASTERMIND_WORKER_WAKE_TOKEN", TOKEN)
+        good = {"Authorization": f"Bearer {TOKEN}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=worker), base_url="https://worker.example") as client:
+            busy = asyncio.create_task(client.post("/v1/wake", headers=good))
+            while not seen:
+                await asyncio.sleep(0.01)
+            arrived = datetime.now(UTC)
+            nightly = asyncio.create_task(client.post("/v1/wake", headers=good, json={"nightly": True}))
+            await asyncio.sleep(0.2)
+            release.set()
+            assert (await busy).status_code == 200 and (await nightly).status_code == 200
+        _, now, started = seen[1]
+        # The nightly drain waited behind the first one, but the reset window is checked at its arrival time.
+        assert arrived <= now and (started - now).total_seconds() >= 0.2
+
+    asyncio.run(scenario())
+
+
+def test_the_api_wakes_the_worker_again_when_a_requeued_retry_falls_due(monkeypatch):
+    monkeypatch.setattr(worker_wake, "FOLLOW_UP_MIN", 0.2)
+
+    async def scenario():
+        replies, sent = [{"next_in": 0}, {"next_in": None}], []
+
+        async def handler(request):
+            sent.append(time.monotonic())
+            return httpx.Response(200, json={"reset": None, "passes": 1, **replies.pop(0)})
+
+        wake = WorkerWake("https://worker.example", TOKEN, transport=httpx.MockTransport(handler))
+        wake.request()
+        await asyncio.wait_for(wake.task, 5)
+        # The retry was due at once, but follow-ups stay spaced, and nothing further is due afterwards.
+        assert len(sent) == 2 and sent[1] - sent[0] >= 0.2
+
+    asyncio.run(scenario())
+
+
+def test_a_write_during_a_follow_up_wait_wakes_the_worker_at_once_and_distant_work_waits_for_the_next_trigger():
+    async def scenario():
+        replies, sent = [{"next_in": 600}, {"next_in": 20 * 60 + 1}], []
+
+        async def handler(request):
+            sent.append(request)
+            return httpx.Response(200, json=replies.pop(0))
+
+        wake = WorkerWake("https://worker.example", TOKEN, transport=httpx.MockTransport(handler))
+        wake.request()
+        while not sent:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        assert not wake.task.done()
+        wake.request()
+        # Work due beyond the 20-minute visit horizon does not keep the API waking the worker.
+        await asyncio.wait_for(wake.task, 5)
+        assert len(sent) == 2
+
+    asyncio.run(scenario())
 
 
 class Recorder:

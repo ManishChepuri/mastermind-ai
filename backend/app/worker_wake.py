@@ -10,6 +10,11 @@ import httpx
 
 from .supabase import trusted_origin
 
+# While the API is awake for a visitor, it wakes the worker again for retries and status checks due this soon.
+FOLLOW_UP_HORIZON = 20 * 60
+# Spaces follow-ups so work that stays due cannot keep the worker busy in a loop.
+FOLLOW_UP_MIN = 15
+
 
 class WorkerWake:
     def __init__(self, origin: str, token: str, transport: httpx.AsyncBaseTransport | None = None):
@@ -19,28 +24,41 @@ class WorkerWake:
         self.token = token
         self.transport = transport
         self.task: asyncio.Task | None = None
-        self.again = False
+        self.again = asyncio.Event()
 
     def request(self) -> None:
         """Start a wake-up without delaying the caller; one more follows if work is queued during it."""
-        if self.task is not None and not self.task.done():
-            self.again = True
-            return
-        self.task = asyncio.get_running_loop().create_task(self._run())
+        self.again.set()
+        if self.task is None or self.task.done():
+            self.task = asyncio.get_running_loop().create_task(self._run())
 
     async def _run(self) -> None:
         while True:
-            self.again = False
-            try:
-                # The worker answers when its drain finishes, which keeps its replica running until then.
-                async with httpx.AsyncClient(timeout=httpx.Timeout(240, connect=30), follow_redirects=False,
-                                             trust_env=False, transport=self.transport) as client:
-                    await client.post(self.url, headers={"Authorization": f"Bearer {self.token}"}, json={"nightly": False})
-            except httpx.HTTPError:
-                # The next queued write, API start or nightly run wakes the worker again.
-                pass
-            if not self.again:
+            self.again.clear()
+            delay = await self._wake()
+            if delay is not None:
+                try:
+                    await asyncio.wait_for(self.again.wait(), delay)
+                except TimeoutError:
+                    pass
+            elif not self.again.is_set():
                 return
+
+    async def _wake(self) -> float | None:
+        """Wake the worker and return how long to wait before waking it again, or None when nothing is due soon."""
+        try:
+            # The worker answers when its drain finishes, which keeps its replica running until then.
+            async with httpx.AsyncClient(timeout=httpx.Timeout(240, connect=30), follow_redirects=False,
+                                         trust_env=False, transport=self.transport) as client:
+                response = await client.post(self.url, headers={"Authorization": f"Bearer {self.token}"},
+                                             json={"nightly": False})
+            due = response.json().get("next_in") if response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            # The next queued write, API start or nightly run wakes the worker again.
+            return None
+        if not isinstance(due, int) or isinstance(due, bool) or not 0 <= due <= FOLLOW_UP_HORIZON:
+            return None
+        return max(due, FOLLOW_UP_MIN)
 
 
 _configured: tuple[str, str] | None = None

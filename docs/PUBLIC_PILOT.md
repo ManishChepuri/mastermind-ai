@@ -92,15 +92,17 @@ Its only operation, `POST /v1/wake`, requires `Authorization: Bearer <MASTERMIND
 A wake-up first resumes an interrupted reset, or runs the nightly reset when asked between 05:00 and 06:00 UTC.
 It then ticks until a pass finds no work, at most six passes: each tick is bound to the enrolled workspace and checks up to two index jobs and one Jira delivery, with an hour between failed index attempts of the same revision.
 The worker answers when that drain finishes, within 225 seconds, so the open request keeps its replica running until the work is done; it then scales back to zero.
+The answer includes `next_in`, the seconds until the next Jira retry, Jira status check or index retry falls due, or null when none waits.
 Concurrent wake-ups share one drain, and a wake-up that arrives during a drain gets one more.
 A failed drain returns 503 without details and the next wake-up retries it.
 
-Three callers wake it, each holding only the wake-up token:
+These callers wake it, each holding only the wake-up token:
 
 | Caller | When | Purpose |
 | --- | --- | --- |
 | FastAPI | After every successful write except a question, such as an upload, approval, withdrawal or Platform intake | Index the new source or approved reply and deliver the Jira issue within about a minute. |
 | FastAPI | Each time it starts | Resume an interrupted reset and retry leftover index or Jira work, for example a Jira lookup after a lost response. |
+| FastAPI | When `next_in` from its last wake-up is at most 20 minutes, waiting at least 15 seconds | Finish a Jira retry and refresh issue status during a visit; the follow-ups stop once the API sleeps. |
 | Vercel cron `0 5 * * *` on `/api/pilot-maintenance` | Once a day, at a time Vercel picks between 05:00 and 06:00 UTC | Run the nightly reset and keep the Supabase project active. |
 
 Set `MASTERMIND_WORKER_URL` (the worker's HTTPS origin) and `MASTERMIND_WORKER_WAKE_TOKEN` as a Container App secret on FastAPI.

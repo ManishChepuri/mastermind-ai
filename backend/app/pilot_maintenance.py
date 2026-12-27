@@ -150,6 +150,15 @@ class PilotMaintenance:
             raise ValueError("Invalid pilot reset status")
         return pending
 
+    async def next_work_in(self) -> int | None:
+        jira = self.jira
+        seconds = await self.queue.rpc("pilot_next_work_seconds", p_org=str(self.org), p_profile=self.azure.profile,
+                                       p_mode=jira.mode if jira else None, p_origin=jira.origin if jira else None,
+                                       p_project=jira.project_key if jira else None)
+        if seconds is not None and (not isinstance(seconds, int) or isinstance(seconds, bool) or seconds < 0):
+            raise ValueError("Invalid pilot work schedule")
+        return seconds
+
 
 @asynccontextmanager
 async def maintenance():
@@ -191,8 +200,8 @@ def reset_due(now: datetime) -> bool:
 
 
 async def wake(pilot: PilotMaintenance, *, nightly: bool, now: datetime) -> dict:
-    """Resume an unfinished reset or run the nightly one when due, then drain index and Jira work."""
-    result: dict = {"reset": None, "passes": 0}
+    """Resume an unfinished reset or run the nightly one when due, drain index and Jira work, and report when more is due."""
+    result: dict = {"reset": None, "passes": 0, "next_in": None}
     # The database records the reset day, so a repeated nightly request returns "done" without a second reset.
     # An interrupted reset keeps writes paused, so any wake-up resumes it from its durable phase.
     if await pilot.reset_pending() or (nightly and reset_due(now)):
@@ -202,6 +211,7 @@ async def wake(pilot: PilotMaintenance, *, nightly: bool, now: datetime) -> dict
         report = await pilot.tick()
         if not report["jira_processed"] and not any(report["index"].values()):
             break
+    result["next_in"] = await pilot.next_work_in()
     return result
 
 

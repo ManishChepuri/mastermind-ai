@@ -38,18 +38,18 @@ class Drains:
         self.drain = drain or self._drain
 
     @staticmethod
-    async def _drain(nightly: bool) -> dict:
+    async def _drain(nightly: bool, now: datetime) -> dict:
         async with asyncio.timeout(WAKE_TIMEOUT), maintenance() as pilot:
-            return await wake(pilot, nightly=nightly, now=datetime.now(UTC))
+            return await wake(pilot, nightly=nightly, now=now)
 
-    async def run(self, nightly: bool) -> dict:
+    async def run(self, nightly: bool, now: datetime) -> dict:
         self.requested += 1
         ticket = self.requested
         async with self.lock:
             if not nightly and self.last is not None and self.started >= ticket:
                 return self.last
             self.started, self.last = self.requested, None
-            self.last = await self.drain(nightly)
+            self.last = await self.drain(nightly, now)
             return self.last
 
 
@@ -75,6 +75,7 @@ async def health():
 
 @app.post("/v1/wake")
 async def wake_up(request: Request):
+    arrived = datetime.now(UTC)
     if not authorized(request.headers.get("authorization")):
         return problem(401, "unauthorized")
     try:
@@ -82,7 +83,7 @@ async def wake_up(request: Request):
     except (ValueError, ValidationError):
         return problem(422, "invalid_request")
     try:
-        report = await drains.run(body.nightly)
+        report = await drains.run(body.nightly, arrived)
     except (KeyError, *TRANSIENT):
         # Provider and SQL exceptions can contain private content or credential details; the next wake-up retries.
         return problem(503, "maintenance_incomplete")
