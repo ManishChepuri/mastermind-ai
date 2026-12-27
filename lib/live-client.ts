@@ -163,6 +163,11 @@ export function createLiveClient() {
 
   return {
     auth,
+    // Unauthenticated and side-effect free; the first call after a quiet period wakes the scale-to-zero API.
+    async health(signal: AbortSignal) {
+      const response = await fetch(`${apiOrigin}/v1/health`, { credentials: 'omit', redirect: 'error', cache: 'no-store', signal });
+      if (!response.ok) throw new LiveRequestError(response.status);
+    },
     readVisitor: (signal: AbortSignal) => visitor('GET', undefined, signal),
     tryAs: (role: PilotRole) => visitor('POST', role),
     signOutVisitor: () => visitor('DELETE'),

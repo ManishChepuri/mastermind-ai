@@ -150,6 +150,9 @@ def test_reset_archives_lost_jira_response_without_recreating_and_restores_seed(
             'project_id': f['project'], 'title': 'Disposable fictional upload', 'content': 'A temporary synthetic detail.'})
         assert response.status_code == 201
         assert rpc(f, 'alex', 'pilot_reset_step', p_org=f['org'], p_lease=str(uuid4()), p_step='claim').status_code in (401, 403, 404)
+        assert rpc(f, 'alex', 'pilot_reset_pending', p_org=f['org']).status_code in (401, 403, 404)
+        assert rpc(f, 'alex', 'pilot_next_work_seconds', p_org=f['org'], p_profile=None, p_mode=None, p_origin=None,
+                   p_project=None).status_code in (401, 403, 404)
 
         async def exercise():
             jira_backend = SyntheticJira()
@@ -171,9 +174,24 @@ def test_reset_archives_lost_jira_response_without_recreating_and_restores_seed(
                 assert {row['id'] for row in sources} == {f['seed'], response.json()['id'], approved}
                 assert await queue.rpc('read_pilot_knowledge_index_jobs', p_org=str(uuid4()), p_profile=azure.profile,
                                        p_limit=2) == []
+                schedule = {'p_profile': azure.profile, 'p_mode': jira.mode, 'p_origin': jira.origin, 'p_project': 'PILOT'}
+                # Unindexed sources are due now; another organization has nothing waiting.
+                assert await queue.rpc('pilot_next_work_seconds', p_org=f['org'], **schedule) == 0
+                assert await queue.rpc('pilot_next_work_seconds', p_org=str(uuid4()), **schedule) is None
+                for row in sources:
+                    assert await queue.rpc('record_knowledge_index_job', p_source=row['id'], p_revision=row['revision'],
+                                           p_profile=azure.profile, p_ready=False) is True
+                # Failed index attempts wait an hour, so the earliest work is the first delivery's Jira retry or
+                # status check, which the delivery schedule puts at most 15 minutes out; the quota-failed one never returns.
+                assert 0 < await queue.rpc('pilot_next_work_seconds', p_org=f['org'], **schedule) <= 900
+                assert await queue.rpc('pilot_next_work_seconds', p_org=f['org'], **{**schedule, 'p_mode': None}) > 3500
                 # Fast-forward just the fixture's drain clock; the actual worker still takes/reacquires its lease.
+                assert await queue.rpc('pilot_reset_pending', p_org=f['org']) is False
+                assert await queue.rpc('pilot_reset_pending', p_org=str(uuid4())) is None
                 initial = str(uuid4())
                 assert (await queue.rpc('pilot_reset_step', p_org=f['org'], p_lease=initial, p_step='claim'))['wait'] > 0
+                # An interrupted reset stays pending until a worker finishes it.
+                assert await queue.rpc('pilot_reset_pending', p_org=f['org']) is True
                 assert ask(api, f).json()['error']['code'] == 'pilot_reset'
                 assert (await queue.rpc('pilot_reset_step', p_org=f['org'], p_lease=str(uuid4()), p_step='claim'))['phase'] == 'busy'
                 await queue.rpc('pilot_reset_step', p_org=f['org'], p_lease=initial, p_step='release')
@@ -181,6 +199,7 @@ def test_reset_archives_lost_jira_response_without_recreating_and_restores_seed(
                         where organization_id = :'org';""", org=f['org'])
                 result = await reset_pilot(queue, None, azure, UUID(f['org']), jira)
                 assert result == {'phase': 'done', 'search_entries_removed': 3, 'jira_labeled': 1, 'jira_pending': 0}
+                assert await queue.rpc('pilot_reset_pending', p_org=f['org']) is False
                 assert azure.rebuilt and jira_backend.creates == 1
                 assert 'mastermind-pilot-reset' in jira_backend.issues[f'mastermind-{first}']['fields']['labels']
                 assert (await reset_pilot(queue, None, azure, UUID(f['org']), jira))['phase'] == 'done'

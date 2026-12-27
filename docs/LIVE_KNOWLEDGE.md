@@ -42,7 +42,7 @@ For an Azure public cloud sandbox with index-scoped roles, set `MASTERMIND_AZURE
 In Azure Container Apps, give FastAPI a system-assigned managed identity, **Search Index Data Reader** scoped to the pilot index, and **Cognitive Services OpenAI User** scoped to the pilot OpenAI resource.
 Keep the identity's token endpoint and header set by Container Apps; do not copy them or set API keys as a fallback.
 Run the worker from a trusted operator shell with an existing Azure CLI sign-in, `AZURE_SUBSCRIPTION_ID` set to the intended subscription UUID, **Search Index Data Contributor** scoped to the pilot index, and **Cognitive Services OpenAI User** scoped to the pilot OpenAI resource.
-A scheduled Container Apps indexing worker can set `MASTERMIND_INDEX_MANAGED_IDENTITY=1` and use a separate managed identity with those same index-scoped write permissions.
+The pilot maintenance worker Container App can set `MASTERMIND_INDEX_MANAGED_IDENTITY=1` and use a separate managed identity with those same index-scoped write permissions.
 Never grant FastAPI the worker's index permissions.
 
 For an approved key-based sandbox, `MASTERMIND_AZURE_AUTH=api-key` uses a Search query key for FastAPI, a separate write-capable Search key for the worker, and an OpenAI API key.
@@ -65,7 +65,7 @@ For this pilot, clean retired external data by rebuilding an approved sandbox in
 
 ## Routing and replay
 
-The model can suggest only a configured topic slug, never a receiving team or external ticket destination.
+Only a configured topic slug on a genuine gap can route a question, never a receiving team or external ticket destination; any other topic the model returns routes nowhere.
 The server resolves that topic to a unique, selected verified route and the database rechecks project, team, and source state before completing the handoff transaction.
 Sensitive text checks are a backstop, not a guarantee that text is safe to share.
 The optional composer checkbox explicitly allows the original question and approved project label to be sent to the verified team; unchecked gaps can still be reviewed and edited before sharing.

@@ -9,6 +9,7 @@ import {
   type LiveRequestOptions, type LiveRequestTab,
 } from '@/lib/live-client';
 import { pilotPersonas, pilotRoles, pilotSessionMarker, publicPilotEnabled, type PilotIdentity, type PilotRole } from '@/lib/pilot-entry';
+import { idleRefreshMs, pilotWakeSeconds, waitForLiveApi, wakeNoticeDelayMs, type WakeStatus } from '@/lib/pilot-wake';
 import LiveInfrastructure from './LiveInfrastructure';
 import { LiveProjectActivityView } from './LiveJira';
 import LiveKnowledge, { sourceKinds } from './LiveKnowledge';
@@ -25,7 +26,50 @@ function Entry({ brand, children }: BrandProps & { children: ReactNode }) {
   return <main className="live-entry"><div className="live-entry-brand"><Brand brand={brand} /></div>{children}</main>;
 }
 
-function SignIn({ client, brand, onVisitor }: BrandProps & { client: LiveClient; onVisitor: (visitor: PilotIdentity) => void }) {
+type LiveApiWake = { status: WakeStatus; elapsed: number; retry: () => void };
+
+// Starts on the sign-in page, so the API is usually awake by the time someone picks a role.
+function useLiveApiWake(client: LiveClient | null): LiveApiWake {
+  const [state, setState] = useState<{ status: WakeStatus; elapsed: number }>({ status: 'checking', elapsed: 0 });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!client) return;
+    const controller = new AbortController();
+    const started = Date.now();
+    const seconds = () => Math.floor((Date.now() - started) / 1000);
+    const timer = window.setInterval(() => setState({
+      status: Date.now() - started >= wakeNoticeDelayMs ? 'waking' : 'checking', elapsed: seconds() }), 500);
+    void waitForLiveApi(client.health, controller.signal).then(awake => {
+      window.clearInterval(timer);
+      if (!controller.signal.aborted) setState({ status: awake ? 'ready' : 'unavailable', elapsed: seconds() });
+    });
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [client, attempt]);
+  return { ...state, retry: () => { setState({ status: 'checking', elapsed: 0 }); setAttempt(value => value + 1); } };
+}
+
+const instantDemo = 'https://mastermind-demo-pi.vercel.app/';
+
+function WakeNotice({ wake }: { wake: LiveApiWake }) {
+  if (wake.status === 'unavailable') return <section className="panel live-wake" aria-labelledby="live-wake-title">
+    <h1 id="live-wake-title">The live pilot didn’t start</h1>
+    <p role="alert">It usually wakes up in about {pilotWakeSeconds} seconds. Try again, or explore the <a href={instantDemo}>instant demo</a> instead.</p>
+    <button type="button" className="button primary" onClick={wake.retry}>Try again</button>
+  </section>;
+  if (wake.status !== 'waking') return <p role="status">Connecting to the live pilot…</p>;
+  const shown = Math.min(wake.elapsed, pilotWakeSeconds);
+  return <section className="panel live-wake" aria-labelledby="live-wake-title">
+    <h1 id="live-wake-title">Waking up the live pilot</h1>
+    <p>It sleeps when no one is using it, so the first visit takes about {pilotWakeSeconds} seconds. Your workspace opens on its own.</p>
+    <div className="live-wake-meter" role="progressbar" aria-label="Waking up the live pilot" aria-valuemin={0}
+      aria-valuemax={pilotWakeSeconds} aria-valuenow={shown} aria-valuetext={`${wake.elapsed} of about ${pilotWakeSeconds} seconds`}>
+      <span style={{ width: `${Math.min(95, (wake.elapsed / pilotWakeSeconds) * 100)}%` }} />
+    </div>
+    <p className="quiet-note">{wake.elapsed < pilotWakeSeconds ? `${wake.elapsed} s` : 'Almost there. A slow start can take up to a minute.'}</p>
+  </section>;
+}
+
+function SignIn({ client, brand, onVisitor, wake }: BrandProps & { client: LiveClient; onVisitor: (visitor: PilotIdentity) => void; wake: LiveApiWake }) {
   const [busy, setBusy] = useState<PilotRole | 'account' | null>(null);
   const [problem, setProblem] = useState<{ area: 'pilot' | 'account'; text: string } | null>(null);
   const pending = useRef(false);
@@ -84,6 +128,10 @@ function SignIn({ client, brand, onVisitor }: BrandProps & { client: LiveClient;
             <ArrowRight size={16} aria-hidden="true" />
           </button>)}
         </div>
+        {wake.status === 'waking' && <p className="live-wake-inline" role="status">
+          <span aria-hidden="true" />Waking up the live pilot, about {pilotWakeSeconds} seconds. You can choose a role now.</p>}
+        {wake.status === 'unavailable' && <p className="live-wake-inline unavailable" role="status">
+          The live pilot isn’t responding yet.{' '}<button type="button" className="text-button" onClick={wake.retry}>Check again</button></p>}
         {problem?.area === 'pilot' && <p className="live-error" role="alert">{problem.text}</p>}
         {busy && busy !== 'account' && <span className="sr-only" role="status">Opening the fictional workspace</span>}
       </section>}
@@ -116,9 +164,19 @@ function useLiveProjects(client: LiveClient, token: string) {
 
   useEffect(() => {
     const revalidate = () => setRevision(value => value + 1);
+    let lastActive = Date.now();
+    const active = () => { lastActive = Date.now(); };
+    const activity = ['pointerdown', 'keydown', 'scroll'] as const;
+    // Background refreshes stop for hidden or unattended tabs, so an open tab never keeps the API awake.
+    const poll = () => { if (document.visibilityState === 'visible' && Date.now() - lastActive < idleRefreshMs) revalidate(); };
     window.addEventListener('focus', revalidate);
-    const timer = window.setInterval(revalidate, 30000);
-    return () => { window.removeEventListener('focus', revalidate); window.clearInterval(timer); };
+    for (const name of activity) window.addEventListener(name, active, { passive: true });
+    const timer = window.setInterval(poll, 30000);
+    return () => {
+      window.removeEventListener('focus', revalidate);
+      for (const name of activity) window.removeEventListener(name, active);
+      window.clearInterval(timer);
+    };
   }, []);
 
   return { state, refresh, revision };
@@ -429,6 +487,7 @@ function workspaceClient() {
 
 export default function LiveWorkspace({ brand }: BrandProps) {
   const [client] = useState(workspaceClient);
+  const wake = useLiveApiWake(client);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [visitor, setVisitor] = useState<PilotIdentity | null | undefined>(publicPilotEnabled ? undefined : null);
   const [signingOut, setSigningOut] = useState(false);
@@ -471,6 +530,7 @@ export default function LiveWorkspace({ brand }: BrandProps) {
   if (session === undefined || (!session && visitor === undefined)) return <Entry brand={brand}><p role="status">Checking your session…</p></Entry>;
   const active = session ?? (visitor ? { access_token: pilotSessionMarker,
     user: { id: visitor.id, email: `${pilotPersonas[visitor.role].name} · Fictional pilot` } } : null);
-  if (!active) return <SignIn client={client} brand={brand} onVisitor={setVisitor} />;
+  if (!active) return <SignIn client={client} brand={brand} onVisitor={setVisitor} wake={wake} />;
+  if (wake.status !== 'ready') return <Entry brand={brand}><WakeNotice wake={wake} /></Entry>;
   return <SignedIn key={`${active.user.id}:${visitor ? 'visitor' : 'account'}`} client={client} session={active} brand={brand} signOut={() => void signOut()} />;
 }

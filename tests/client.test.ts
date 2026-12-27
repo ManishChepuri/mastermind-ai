@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createDemoWorkspaceClient } from '../lib/demo-workspace-client';
 import { validateNativeEnvironment } from '../lib/live-config';
 import { LiveRequestError, settleProjects, type LiveProject } from '../lib/live-client';
+import { waitForLiveApi } from '../lib/pilot-wake';
 
 test('demo client sends persona reads and complete commands through the workspace API', async () => {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -85,4 +86,28 @@ test('project refresh keeps the last list on transient failures and clears it on
   const firstLoad = settleProjects(null, { error: new TypeError('Failed to fetch') });
   assert.deepEqual(firstLoad.projects, []);
   assert.notEqual(firstLoad.error, '');
+});
+
+test('the wake-up wait retries a starting API until it answers and gives up after its limit', async () => {
+  let clock = 0;
+  const now = () => clock;
+  const wait = async (ms: number) => { clock += ms; };
+  const attempts: number[] = [];
+  const startsOnThird = async () => {
+    attempts.push(clock);
+    clock += 1000;
+    if (attempts.length < 3) throw new LiveRequestError(503);
+  };
+  assert.equal(await waitForLiveApi(startsOnThird, new AbortController().signal, { now, wait, limitMs: 60_000 }), true);
+  assert.deepEqual(attempts, [0, 3000, 6000]);
+
+  clock = 0;
+  let calls = 0;
+  const never = async () => { calls++; clock += 1000; throw new TypeError('connection reset'); };
+  assert.equal(await waitForLiveApi(never, new AbortController().signal, { now, wait, limitMs: 10_000 }), false);
+  assert.equal(calls, 4);
+
+  const stopped = new AbortController();
+  stopped.abort();
+  assert.equal(await waitForLiveApi(async () => undefined, stopped.signal, { now, wait }), false);
 });
