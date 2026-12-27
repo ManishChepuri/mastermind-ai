@@ -1,5 +1,6 @@
 """Hybrid retrieval and bounded, quote-verified Azure OpenAI decisions."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -21,6 +22,9 @@ from azure.identity.aio import AzureCliCredential, ManagedIdentityCredential
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
 from .supabase import trusted_origin
+
+# Seconds to wait before each visibility check after an upload; about 8 seconds in total.
+VISIBILITY_RETRIES = (0, 0.5, 1, 2, 4)
 
 # The SDK can log subprocess or identity-endpoint errors before raising a sanitized failure here.
 _identity_logger = logging.getLogger("azure.identity")
@@ -272,11 +276,14 @@ class AzureRetrieval:
         expected = {record["id"] for record in records}
         if len(result["value"]) != len(expected) or {row["key"] for row in result["value"] if row["status"] is True} != expected:
             raise ValueError("Search did not acknowledge every chunk")
-        # Azure acknowledges indexing before documents necessarily become visible to queries.
-        lookup = await self._search(client, "search", {"search": "*", "filter": self.scope_filter([source]),
-                                                      "select": "id", "top": len(records)})
-        if {row["id"] for row in lookup["value"]} != expected:
-            raise ValueError("Indexed chunks are not yet searchable")
+        # Azure acknowledges indexing before documents become visible to queries, usually within about a second.
+        for delay in VISIBILITY_RETRIES:
+            await asyncio.sleep(delay)
+            lookup = await self._search(client, "search", {"search": "*", "filter": self.scope_filter([source]),
+                                                          "select": "id", "top": len(records)})
+            if {row["id"] for row in lookup["value"]} == expected:
+                return
+        raise ValueError("Indexed chunks are not yet searchable")
 
     def scope_filter(self, sources: list[KnowledgeSource]) -> str:
         project, org = sources[0].project_id, sources[0].organization_id

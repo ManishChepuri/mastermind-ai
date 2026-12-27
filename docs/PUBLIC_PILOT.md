@@ -9,7 +9,8 @@ The separate demo-mode visitor deployment does not use this authentication or th
 
 The hosted pilot at <https://mastermind-connected-pilot.vercel.app/> is always available, with a short wake-up after a quiet period.
 Both pilot Azure apps scale to zero replicas when no one is using them and start again on demand, so an idle pilot uses no Container Apps compute.
-The sign-in page checks the API as soon as it opens; if the API is asleep, it shows **Waking up the live pilot** with the expected wait (about 20 seconds) instead of an error, and opens the workspace once the API answers.
+The sign-in page checks the API as soon as it opens; if the API is asleep, it shows **Waking up the live pilot** with the expected wait (about 10 seconds) instead of an error, and opens the workspace once the API answers.
+Hosted measurements from zero replicas were about 7 seconds for the API health check and about 10 seconds from opening the page in a fresh browser to a ready workspace; the page keeps waiting for up to two minutes before offering **Try again**.
 Background refreshes stop in hidden or unattended tabs, so an open tab does not keep the API awake.
 The daily limits and the nightly reset below always apply.
 
@@ -18,7 +19,8 @@ That daily request also keeps the Free Supabase project active, since Supabase p
 
 Container Apps bills each running replica per second, with a monthly free grant of 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests per subscription, and nothing at zero replicas ([billing](https://learn.microsoft.com/en-us/azure/container-apps/billing)).
 Each pilot app uses 0.25 vCPU and 0.5 GiB, so the grant covers about 200 replica-hours a month across both apps.
-A visit keeps the API running for the visit plus the platform's idle cooldown and the worker for each wake-up plus the same cooldown, so light reviewer traffic stays well inside the grant.
+A visit keeps the API running for the visit plus the platform's idle cooldown, observed at about 5 to 6 minutes after the last request, and the worker for each wake-up plus the same cooldown.
+For example, 100 visits of 15 minutes a month use about 35 API and 20 worker replica-hours, well inside the grant.
 Azure OpenAI tokens are billed per use and capped by the daily question limits; Azure AI Search stays on the Free tier.
 
 ## Entry and limits

@@ -1,6 +1,6 @@
 // The connected pilot's API scales to zero when idle, so the first request after a quiet period starts it.
 // Measured over HTTPS from a scaled-to-zero API; see docs/PUBLIC_PILOT.md#availability.
-export const pilotWakeSeconds = 20;
+export const pilotWakeSeconds = 10;
 // Answers faster than this come from an API that is already awake, so no wake-up notice flashes.
 export const wakeNoticeDelayMs = 1500;
 // A user who has not interacted for this long stops background refreshes, so an open tab lets the API sleep.

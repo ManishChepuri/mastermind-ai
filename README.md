@@ -75,7 +75,7 @@ More detail is in the [visitor walkthrough](docs/DEMO.md).
 ## Connected pilot
 
 The pilot is always available at <https://mastermind-connected-pilot.vercel.app/>.
-It sleeps when no one is using it, so after a quiet period the page shows **Waking up the live pilot** for about 20 seconds before the workspace opens (see [availability](docs/PUBLIC_PILOT.md#availability)).
+It sleeps when no one is using it, so after a quiet period the page shows **Waking up the live pilot** for about 10 seconds before the workspace opens (see [availability](docs/PUBLIC_PILOT.md#availability)).
 It's one shared fictional workspace, so don't enter real data; daily limits and a nightly reset apply.
 Screenshots for these steps are pending until a hosted capture is cleared for publication.
 
@@ -97,7 +97,7 @@ Security questions stay in **Team inbox**, where Jordan replies and approves; Ji
 
 - Daily limits per UTC day, per visitor and for the whole pilot: 6 and 30 new questions; 2 and 8 uploads and newly approved replies combined; 1 and 4 Jira issues.
 - A reset at 05:00 UTC puts the workspace back to its fictional starting point; it doesn't delete Jira issues, and it doesn't refill that day's limits.
-- After a quiet period the pilot takes about 20 seconds to wake up, and the page tells you while it waits.
+- After a quiet period the pilot takes about 10 seconds to wake up, and the page tells you while it waits.
 - A Platform request is reviewed, never provisioned, and no access is granted.
 - Only invited reviewers can open the Jira sandbox; there's no shared Jira login.
 
