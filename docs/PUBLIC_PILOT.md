@@ -88,7 +88,7 @@ Prefer the minimum sandbox rights; if the owner explicitly approves their broade
 Verify sandbox notification recipients and automation before enabling Jira.
 
 The worker serves `app.pilot_worker:app` with an HTTP scale rule, minimum 0 and maximum 1 replica, 0.25 vCPU and 0.5 GiB.
-Its only operation, `POST /v1/wake`, requires `Authorization: Bearer <MASTERMIND_WORKER_WAKE_TOKEN>`, a random secret of at least 32 characters; any other caller gets 401 without touching the database.
+Besides an unauthenticated `GET /healthz`, its only operation, `POST /v1/wake`, requires `Authorization: Bearer <MASTERMIND_WORKER_WAKE_TOKEN>`, a random secret of at least 32 characters; any other caller gets 401 without touching the database.
 A wake-up first resumes an interrupted reset, or runs the nightly reset when asked between 05:00 and 06:00 UTC.
 It then ticks until a pass finds no work, at most six passes: each tick is bound to the enrolled workspace and checks up to two index jobs and one Jira delivery, with an hour between failed index attempts of the same revision.
 The worker answers when that drain finishes, within 225 seconds, so the open request keeps its replica running until the work is done; it then scales back to zero.
