@@ -208,6 +208,32 @@ def test_a_failed_wake_up_is_retried_until_the_worker_answers_and_then_gives_up(
     assert asyncio.run(scenario([httpx.Response(503, json={})], chains=2)) == [1 + worker_wake.FAILED_RETRIES] * 2
 
 
+def test_a_write_that_joins_a_failing_chain_still_gets_every_retry(monkeypatch):
+    monkeypatch.setattr(worker_wake, "FOLLOW_UP_MIN", 0.02)
+
+    async def scenario():
+        sent, last_attempt, joined = [], asyncio.Event(), asyncio.Event()
+
+        async def handler(request):
+            sent.append(request)
+            if len(sent) == 1 + worker_wake.FAILED_RETRIES:
+                # The chain's last allowed attempt is still in flight when a new write arrives.
+                last_attempt.set()
+                await joined.wait()
+            return httpx.Response(503, json={})
+
+        wake = WorkerWake("https://worker.example", TOKEN, transport=httpx.MockTransport(handler))
+        wake.request()
+        await asyncio.wait_for(last_attempt.wait(), 5)
+        wake.request()
+        joined.set()
+        await asyncio.wait_for(wake.task, 5)
+        return len(sent)
+
+    # The in-flight attempt fails, then the joined write still gets its own three retries.
+    assert asyncio.run(scenario()) == 1 + 2 * worker_wake.FAILED_RETRIES
+
+
 class Recorder:
     def __init__(self):
         self.count = 0

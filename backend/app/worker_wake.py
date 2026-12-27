@@ -27,15 +27,16 @@ class WorkerWake:
         self.transport = transport
         self.task: asyncio.Task | None = None
         self.again = asyncio.Event()
+        self.failures = 0
 
     def request(self) -> None:
         """Start a wake-up without delaying the caller; one more follows if work is queued during it."""
+        self.failures = 0
         self.again.set()
         if self.task is None or self.task.done():
             self.task = asyncio.get_running_loop().create_task(self._run())
 
     async def _run(self) -> None:
-        self.failures = 0
         while True:
             self.again.clear()
             delay = await self._wake()
